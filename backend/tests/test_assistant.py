@@ -119,7 +119,7 @@ async def test_small_talk_uses_no_tools(make):
     assert (result.kind, result.route) == ("chat", "chat")
     [request] = env.model.requests
     assert request["tools"] is None
-    assert "Herbie" in request["messages"][0]["content"]
+    assert "H.E.R.B.I.E." in request["messages"][0]["content"]
 
 
 # --- invalid calls: never guessed at, never retried -----------------------------------

@@ -6,7 +6,7 @@ herbie start "Reading" --pomodoro     # 25/5 Pomodoro (--focus / --break to chan
 herbie start "Lab report"             # open-ended stopwatch
 herbie pause | resume | status | end
 herbie recover resume|close           # after a crash
-herbie chat "pause the music"         # talk to Herbie (needs Ollama; asks before deleting)
+herbie chat "pause the music"         # talk to H.E.R.B.I.E. (needs Ollama; asks before deleting)
 """
 
 from __future__ import annotations
@@ -52,7 +52,9 @@ def request(
             detail = "; ".join(d.get("msg", str(d)) for d in detail)
         raise CliError(str(detail)) from None
     except urllib.error.URLError:
-        raise CliError(f"Can't reach Herbie at {base_url()}. Is `herbie serve` running?") from None
+        raise CliError(
+            f"Can't reach H.E.R.B.I.E. at {base_url()}. Is `herbie serve` running?"
+        ) from None
 
 
 def fmt_duration(seconds: float) -> str:
@@ -87,14 +89,14 @@ def describe(session: dict[str, Any] | None) -> str:
         )
     if session["status"] == "interrupted":
         lines.append(
-            "  Herbie was closed mid-session. The gap isn't counted.\n"
+            "  H.E.R.B.I.E. was closed mid-session. The gap isn't counted.\n"
             "  Run `herbie recover resume` to keep going or `herbie recover close` to end it."
         )
     return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="herbie", description="Herbie focus sessions")
+    parser = argparse.ArgumentParser(prog="herbie", description="H.E.R.B.I.E. focus sessions")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_serve = sub.add_parser("serve", help="run the backend on 127.0.0.1")
@@ -110,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("pause", "resume", "end", "status"):
         sub.add_parser(name)
 
-    p_chat = sub.add_parser("chat", help="talk to Herbie (local Ollama model)")
+    p_chat = sub.add_parser("chat", help="talk to H.E.R.B.I.E. (local Ollama model)")
     p_chat.add_argument("message", nargs="+")
 
     p_rec = sub.add_parser("recover", help="resume or close a session interrupted by a crash")

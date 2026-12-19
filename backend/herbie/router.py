@@ -38,10 +38,12 @@ _GREETING = re.compile(
     r"what(?:'s| is) your name|tell me (?:a|another) (?:joke|fun fact|story|riddle)|"
     r"(?:got|know) any jokes|make me laugh|say something|"
     r"i(?:'m| am) (?:bored|tired|sad|stressed|happy))"
-    r"(?:\s+(?:there|herbie|buddy|friend|pal|again|today|so much|a lot|!|\.|,|\?)*)?\s*[!.?]*\s*$",
+    r"(?:\s+(?:there|herbie|buddy|friend|pal|again|today|so much|a lot|!|\.|,|\?)*)?"
+    r"[\s,]*[!.?]*\s*$",
     re.IGNORECASE,
 )
-_NAME = re.compile(r"\bherbie\b[,!.?]*", re.IGNORECASE)
+# The wake word stays "herbie"; the full name is also recognised.
+_NAME = re.compile(r"\b(?:herbie|h\.e\.r\.b\.i\.e\.?)(?!\w)[,!.?]*", re.IGNORECASE)
 
 
 def quick_route(text: str) -> Route | None:

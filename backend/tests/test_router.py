@@ -83,3 +83,8 @@ def test_the_agent_is_only_offered_the_tools_a_message_is_about(text, groups):
 @pytest.mark.parametrize("text", ["what is the capital of France?", "why is the sky blue"])
 def test_no_clue_means_every_tool(text):
     assert tool_groups(text) is None
+
+
+@pytest.mark.parametrize("text", ["hi H.E.R.B.I.E.", "hey herbie", "Hello, H.E.R.B.I.E.!"])
+def test_the_wake_word_and_the_full_name_are_both_just_greetings(text):
+    assert quick_route(text) is Route.CHAT
