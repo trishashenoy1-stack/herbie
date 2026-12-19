@@ -66,6 +66,11 @@ Herbie is a virtual desktop companion with two jobs:
   - `api.py` — FastAPI app (`create_app()`), `cli.py` — `herbie` CLI that talks to it.
   - `assistant.py`, `router.py`, `tools/` — see Assistant.
   - WebSocket `/ws` pushes timer ticks, session events, reminders and replies to the app.
+    `events.py`: a `Watcher` diffs session state each second and after every API call,
+    so each event is sent exactly once: `hello` (on connect), `tick`, `session_started`,
+    `status`, `pomodoro_phase`, `session_ended`.
+  - Requests carrying an `Origin` header (i.e. from a browser) are refused, HTTP and WS.
+    Herbie's own clients (CLI, Electron main process) send none.
   - Crash recovery: the backend heartbeats `last_seen_at`; on startup an open session
     gets a `recovery` pause from `last_seen_at` and is flagged until the app answers
     `POST /session/recovery {action: resume|close}`.
@@ -73,6 +78,18 @@ Herbie is a virtual desktop companion with two jobs:
 - `app/` — Electron frontend. Transparent, frameless, always-on-top window. Herbie is
   loaded as a swappable skin from `app/skins/<name>/` (one image per state + skin.json)
   with shared CSS animations on top. Click-through except on the character and panels.
+  - Vanilla JS, no bundler; Electron is the only npm dependency.
+  - `main.js` (window, click-through, drag, IPC) · `preload.cjs` (the renderer's only API)
+    · `src/backend.js` (REST + `/ws` client; only the main process talks to the backend,
+    through a fixed route allow-list) · `src/skins.js` (skin loader/validator).
+  - `renderer/view.js` holds pure display logic (ring, art state, Herbie's lines) and is
+    unit-tested; `renderer/renderer.js` is the DOM glue.
+  - Skin states: idle, focusing, talking, break, celebrating (svg/png/webp/gif); missing
+    states fall back to idle. Pick a skin with `HERBIE_SKIN=<name>`.
+  - Run both: `npm run dev` from the root (reuses a backend already on 8765;
+    `HERBIE_PORT` for another port). Tests: `npm test` from the root runs JS + Python.
+  - `HERBIE_CAPTURE=out.png` (+ optional `HERBIE_CAPTURE_SCRIPT`) screenshots the window
+    and quits, for checking UI changes.
 
 ## Herbie's personality
 Eager, upbeat lab-assistant robot. Short sentences, light humor, never guilt-trippy.

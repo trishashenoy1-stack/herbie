@@ -1,0 +1,8 @@
+{
+  "name": "herbie",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix app run dev",
+    "test": "npm --prefix app test && cd backend && uv run pytest -q"
+  }
+}
