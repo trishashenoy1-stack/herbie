@@ -32,6 +32,7 @@ from typing import Any
 
 from herbie.db import from_db, to_db
 
+DEFAULT_SUBJECT = "Focus"  # saved when a session is started without a subject
 DEFAULT_FOCUS_MINUTES = 25
 DEFAULT_BREAK_MINUTES = 5
 MAX_MINUTES = 24 * 60
@@ -287,16 +288,17 @@ class InvalidState(SessionError):
 
 
 def validate_start(
-    subject: str,
+    subject: str | None,
     mode: Mode | str,
     minutes: int | None = None,
     focus_minutes: int | None = None,
     break_minutes: int | None = None,
 ) -> dict[str, Any]:
-    """Check start parameters; raises ValueError (HTTP 422) with a readable message."""
-    subject = subject.strip()
-    if not subject:
-        raise ValueError("Subject can't be empty.")
+    """Check start parameters; raises ValueError (HTTP 422) with a readable message.
+
+    The subject is optional: blank means :data:`DEFAULT_SUBJECT`.
+    """
+    subject = (subject or "").strip() or DEFAULT_SUBJECT
     try:
         mode = Mode(mode)
     except ValueError:
@@ -439,12 +441,15 @@ class SessionService:
             return self._load(row) if row else None
 
     def recent_subjects(self, limit: int = 5) -> list[str]:
-        """Distinct subjects, most recently started first (for quick picks)."""
+        """Distinct subjects, most recently started first (for quick picks).
+
+        The default subject is left out: leaving the field blank already gives it.
+        """
         with self._lock:
             rows = self.conn.execute(
-                """SELECT subject FROM sessions GROUP BY subject
-                   ORDER BY MAX(started_at) DESC LIMIT ?""",
-                (limit,),
+                """SELECT subject FROM sessions WHERE subject != ?
+                   GROUP BY subject ORDER BY MAX(started_at) DESC LIMIT ?""",
+                (DEFAULT_SUBJECT, limit),
             ).fetchall()
             return [r["subject"] for r in rows]
 
@@ -459,7 +464,7 @@ class SessionService:
 
     def start(
         self,
-        subject: str,
+        subject: str | None,
         mode: Mode | str,
         minutes: int | None = None,
         focus_minutes: int | None = None,

@@ -387,8 +387,9 @@ input {
   font-size: 14px;
 }
 
-.meta {
-  margin: -4px 0 6px;
+.title small {
+  font-weight: 400;
+  font-size: 12px;
   color: var(--muted);
 }
 

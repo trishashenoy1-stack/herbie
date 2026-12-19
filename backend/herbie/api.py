@@ -30,7 +30,9 @@ TICK_SECONDS = 1.0
 
 
 class StartRequest(BaseModel):
-    subject: str = Field(min_length=1, max_length=200)
+    subject: str | None = Field(
+        default=None, max_length=200, description='Optional; blank is saved as "Focus".'
+    )
     mode: Mode = Mode.STOPWATCH
     minutes: int | None = Field(default=None, description="Countdown length.")
     focus_minutes: int | None = Field(default=None, description="Pomodoro focus length.")

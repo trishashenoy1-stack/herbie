@@ -84,6 +84,10 @@ class TestFlow:
     def test_subject_is_trimmed(self, service):
         assert service.start("  ODE  ", "stopwatch").subject == "ODE"
 
+    @pytest.mark.parametrize("subject", ["", "   ", None])
+    def test_blank_subject_is_saved_as_focus(self, service, subject):
+        assert service.start(subject, "stopwatch").subject == "Focus"
+
 
 class TestStateErrors:
     def test_only_one_session(self, service):
@@ -119,7 +123,6 @@ class TestStateErrors:
     @pytest.mark.parametrize(
         "kwargs",
         [
-            {"subject": "  ", "mode": "stopwatch"},
             {"subject": "A", "mode": "nap"},
             {"subject": "A", "mode": "countdown"},
             {"subject": "A", "mode": "countdown", "minutes": 0},

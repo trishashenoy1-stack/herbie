@@ -18,8 +18,10 @@
 
       <section id="panel" class="panel hidden" data-interactive aria-label="Focus session">
         <form id="start-form" autocomplete="off">
-          <label for="subject" class="title">What are we working on?</label>
-          <input id="subject" maxlength="200" placeholder="ODE problem set" />
+          <label for="subject" class="title"
+            >What are we working on? <small>(optional)</small></label
+          >
+          <input id="subject" maxlength="200" />
           <div id="recent" class="chips" aria-label="Recent subjects"></div>
 
           <div class="modes" role="radiogroup" aria-label="Mode">
@@ -59,8 +61,7 @@
         </form>
 
         <div id="session-view" class="hidden">
-          <p id="sv-subject" class="title"></p>
-          <p id="sv-meta" class="meta"></p>
+          <p id="sv-meta" class="title"></p>
           <p id="sv-clock" class="clock"></p>
           <div id="sv-controls" class="actions">
             <button type="button" id="pause-btn">Take a break</button>

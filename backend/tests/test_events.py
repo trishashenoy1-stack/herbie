@@ -118,6 +118,13 @@ class TestWatcher:
             service.end()
         assert watcher.hello()["recent_subjects"] == ["Chem", "Physics", "ODE"]
 
+    def test_default_subject_is_not_a_quick_pick(self, service, watcher, clock):
+        for subject in ["ODE", ""]:
+            service.start(subject, "stopwatch")
+            clock.advance(minutes=1)
+            service.end()
+        assert watcher.hello()["recent_subjects"] == ["ODE"]
+
 
 @pytest.fixture
 def app(db_path, clock):

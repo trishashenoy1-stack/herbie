@@ -85,16 +85,17 @@ export function modeLabel(session) {
 // ---------------------------------------------------------------- Herbie's lines
 // Eager, upbeat lab-assistant robot. Short. Light humor. Never guilt-trippy.
 
+// During a session Herbie never shows the subject; only the end summary names it.
+
+/** What the backend saves when a session is started without a subject. */
+export const DEFAULT_SUBJECT = 'Focus';
+
 const pick = (options, rng = Math.random) => options[Math.floor(rng() * options.length)];
 
 export const lines = {
-  start: (subject, rng) =>
+  start: (rng) =>
     pick(
-      [
-        `Focus mode: on. ${subject}, here we go!`,
-        `Timer's running. I'll keep quiet.`,
-        `${subject}? Love it. Let's do this.`,
-      ],
+      ['Focus mode: on. Here we go!', "Timer's running. I'll keep quiet.", "Let's do this!"],
       rng,
     ),
 
@@ -105,15 +106,18 @@ export const lines = {
 
   summary(session) {
     const time = formatFocused(session.focused_seconds);
-    const subject = session.subject;
-    if (session.status === 'completed') return `Session complete! ${time} on ${subject}.`;
-    if (session.status === 'closed_after_crash')
-      return `All tidied up. ${time} on ${subject} saved.`;
-    return `Nice work! ${time} on ${subject}.`;
+    // "50 min on ODE problem set", or just "50 min focused" for an untitled session
+    const what =
+      session.subject && session.subject !== DEFAULT_SUBJECT
+        ? `${time} on ${session.subject}`
+        : `${time} focused`;
+    if (session.status === 'completed') return `Session complete! ${what}.`;
+    if (session.status === 'closed_after_crash') return `All tidied up. ${what}, saved.`;
+    return `Nice work! ${what}.`;
   },
 
   recovery: (session) =>
-    `Whoops, I got shut down mid-session. Keep going on ${session.subject}? ` +
+    `Whoops, I got shut down mid-session. Keep going? ` +
     `(${formatFocused(session.focused_seconds)} so far.)`,
 
   resumed: () => 'Back online. Picking up where we left off!',
@@ -125,10 +129,12 @@ export const lines = {
 
 export const FORM_LIMITS = Object.freeze({ min: 1, max: 1440 });
 
-/** Turn the start form's values into a /session/start body, or { error }. */
+/**
+ * Turn the start form's values into a /session/start body, or { error }.
+ * The subject is optional: a blank one is sent as "" and the backend saves "Focus".
+ */
 export function startRequest({ subject, mode, minutes, focus, brk }) {
   const name = String(subject ?? '').trim();
-  if (!name) return { error: 'What are we working on?' };
   const num = (value, what) => {
     const n = Number(value);
     if (!Number.isInteger(n) || n < FORM_LIMITS.min || n > FORM_LIMITS.max) {

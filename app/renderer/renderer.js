@@ -34,7 +34,6 @@ const el = {
   formError: $('form-error'),
   startBtn: $('start-btn'),
   sessionView: $('session-view'),
-  svSubject: $('sv-subject'),
   svMeta: $('sv-meta'),
   svClock: $('sv-clock'),
   svControls: $('sv-controls'),
@@ -139,7 +138,6 @@ function renderPanel() {
   }
 
   const interrupted = s.status === 'interrupted';
-  el.svSubject.textContent = s.subject;
   el.svMeta.textContent = interrupted ? 'Interrupted, waiting for you' : modeLabel(s);
   const ring = ringFor(s);
   el.svClock.textContent = ring ? ring.label : formatClock(s.focused_seconds);
@@ -235,7 +233,7 @@ function onEvent(event) {
     case 'session_started':
       state.session = event.session;
       state.panelOpen = false;
-      say(lines.start(event.session.subject));
+      say(lines.start());
       break;
 
     case 'status':

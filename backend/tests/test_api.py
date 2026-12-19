@@ -69,8 +69,6 @@ def test_conflicts_are_409(client):
 @pytest.mark.parametrize(
     "body",
     [
-        {"subject": "", "mode": "stopwatch"},
-        {"subject": "   ", "mode": "stopwatch"},
         {"subject": "ODE", "mode": "nap"},
         {"subject": "ODE", "mode": "countdown"},
         {"subject": "ODE", "mode": "stopwatch", "minutes": 5},
@@ -78,6 +76,13 @@ def test_conflicts_are_409(client):
 )
 def test_validation_is_422(client, body):
     assert client.post("/session/start", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("body", [{}, {"subject": ""}, {"subject": "   "}, {"subject": None}])
+def test_subject_is_optional(client, body):
+    r = client.post("/session/start", json={**body, "mode": "countdown", "minutes": 50})
+    assert r.status_code == 201
+    assert r.json()["session"]["subject"] == "Focus"
 
 
 def test_crash_recovery_over_http(db_path, clock):

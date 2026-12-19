@@ -16,13 +16,19 @@ Herbie is a virtual desktop companion with two jobs:
 - He only acts when I ask.
 
 ## Focus mode
-- A session has: subject/intent ("ODE problem set"), mode, start/end, pauses.
+- A session has: subject/intent (optional), mode, start/end, pauses.
+  - The subject field starts blank, with no placeholder text. Left blank, the session
+    is saved as "Focus" (`DEFAULT_SUBJECT` in `sessions.py`, mirrored in
+    `renderer/view.js`). "Focus" isn't offered as a recent-subject quick pick.
   - Modes: countdown (e.g. 50 min), Pomodoro (25/5 by default, configurable), or
     open-ended stopwatch.
 - Focused time = session time minus pauses/breaks. Store every pause.
 - During a session Herbie shows a small progress ring/timer beside him and stays quiet.
   Breaks put him in sleepy mode. Pomodoro transitions get one short line from him.
-- At the end: short in-character celebration + summary (focused minutes, subject).
+  He never shows the session subject during a session: not beside him, not under the
+  timer, not in the panel, not in his lines (including the crash resume/close prompt).
+- At the end: short in-character celebration + summary (focused minutes, subject). An
+  untitled ("Focus") session's summary just says e.g. "25 min focused".
 - If the app quits mid-session, resume or close it properly on next launch (no lost time,
   no runaway sessions; ask me which).
 - Stats: today's total, per-subject totals, last 7 days, current and best streak

@@ -126,14 +126,31 @@ test('summary lines name minutes and subject, never guilt', () => {
   );
   assert.match(
     lines.summary({ ...s, status: 'closed_after_crash' }),
-    /50 min on ODE problem set saved/,
+    /50 min on ODE problem set, saved/,
   );
+});
+
+test('summary for an untitled session says "focused", not "on Focus"', () => {
+  const s = { subject: 'Focus', status: 'completed', focused_seconds: 25 * 60 };
+  assert.equal(lines.summary(s), 'Session complete! 25 min focused.');
+  assert.equal(lines.summary({ ...s, status: 'ended' }), 'Nice work! 25 min focused.');
+});
+
+test('lines shown during a session never mention the subject', () => {
+  const session = { subject: 'ODE problem set', focused_seconds: 600 };
+  const during = [0, 0.5, 0.99].flatMap((r) => [
+    lines.start(() => r),
+    lines.phase('break', 1, () => r),
+    lines.phase('focus', 2, () => r),
+  ]);
+  during.push(lines.recovery(session), lines.resumed());
+  for (const line of during) assert.ok(!line.includes('ODE'), `mentions subject: ${line}`);
 });
 
 test('every line stays short', () => {
   const rngs = [() => 0, () => 0.99];
   const all = rngs.flatMap((rng) => [
-    lines.start('ODE problem set', rng),
+    lines.start(rng),
     lines.phase('break', 1, rng),
     lines.phase('focus', 2, rng),
   ]);
@@ -161,8 +178,15 @@ test('startRequest builds bodies per mode', () => {
   });
 });
 
+test('startRequest: the subject is optional', () => {
+  for (const subject of ['', '   ', undefined]) {
+    assert.deepEqual(startRequest({ subject, mode: 'countdown', minutes: '50' }), {
+      body: { subject: '', mode: 'countdown', minutes: 50 },
+    });
+  }
+});
+
 test('startRequest rejects bad input with a friendly message', () => {
-  assert.match(startRequest({ subject: ' ', mode: 'stopwatch' }).error, /working on/);
   assert.match(startRequest({ subject: 'R', mode: 'countdown', minutes: '0' }).error, /1 to 1440/);
   assert.match(
     startRequest({ subject: 'R', mode: 'countdown', minutes: '2.5' }).error,
