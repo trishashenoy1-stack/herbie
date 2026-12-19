@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -21,7 +22,11 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, Field
 
 from herbie import db
+from herbie.assistant import Assistant
+from herbie.chatlog import ChatLog
 from herbie.events import Hub, Watcher
+from herbie.llm import ChatModel, OllamaClient
+from herbie.reminders import Notifier, ReminderService
 from herbie.sessions import (
     Clock,
     Mode,
@@ -33,6 +38,12 @@ from herbie.sessions import (
     utc_now,
 )
 from herbie.stats import StatsService
+from herbie.todo import TaskError, TaskService
+from herbie.tools import ToolContext, build_registry
+from herbie.tools.runner import Runner, SubprocessRunner
+from herbie.tools.system import default_app_dirs
+
+log = logging.getLogger("herbie.api")
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -40,7 +51,8 @@ PORT = 8765
 # app/src/backend.js has REQUIRED_API_VERSION; a test keeps the two in step, and the app and
 # `npm run dev` refuse to use an older backend instead of failing silently.
 #   1 sessions · 2 + /ws events · 3 + stats, history, edit/delete, settings
-API_VERSION = 3
+#   4 + /chat, /tasks, reminder/task_due/tasks_changed events
+API_VERSION = 4
 HEARTBEAT_SECONDS = 15.0
 TICK_SECONDS = 1.0
 
@@ -71,13 +83,31 @@ class SettingsRequest(BaseModel):
     daily_goal_minutes: int
 
 
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class ConfirmRequest(BaseModel):
+    id: int
+    approve: bool
+
+
+class DoneRequest(BaseModel):
+    done: bool = True
+
+
 def create_app(
     db_path: str | Path | None = None,
     clock: Clock = utc_now,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
     tick_seconds: float = TICK_SECONDS,
     tz: tzinfo | None = None,
+    model: ChatModel | None = None,
+    runner: Runner | None = None,
+    app_dirs: tuple[Path, ...] | None = None,
 ) -> FastAPI:
+    """``model``/``runner`` are injectable so tests never need Ollama or touch the Mac."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         lock = db.acquire_instance_lock(db_path)  # before recovery; raises if one is running
@@ -90,6 +120,26 @@ def create_app(
         hub = Hub(Watcher(service, stats))
         app.state.hub = hub
 
+        tasks = TaskService(conn, clock, stats.tz)
+        reminders = ReminderService(conn, clock)
+        chatlog = ChatLog(conn, clock, stats.tz)
+        chatlog.prune()
+        llm = model or OllamaClient()
+        ctx = ToolContext(
+            sessions=service,
+            stats=stats,
+            tasks=tasks,
+            reminders=reminders,
+            runner=runner or SubprocessRunner(),
+            clock=clock,
+            tz=stats.tz,
+            app_dirs=app_dirs if app_dirs is not None else default_app_dirs(),
+        )
+        app.state.tasks = tasks
+        app.state.chatlog = chatlog
+        app.state.assistant = Assistant(llm, build_registry(), ctx, chatlog, clock)
+        notifier = Notifier(reminders, tasks)
+
         async def loop() -> None:
             last_beat = time.monotonic()
             while True:
@@ -98,6 +148,10 @@ def create_app(
                     service.heartbeat()
                     last_beat = time.monotonic()
                 await hub.refresh(tick=True)
+                try:
+                    await notifier.check(hub)
+                except Exception:  # a bad row must never stop the ticks
+                    log.exception("reminder check failed")
 
         task = asyncio.create_task(loop())
         try:
@@ -107,6 +161,8 @@ def create_app(
             with contextlib.suppress(asyncio.CancelledError):
                 await task
             service.heartbeat()  # clean shutdown: last_seen is as fresh as possible
+            if model is None:
+                await llm.aclose()  # type: ignore[attr-defined]
             conn.close()
             if lock is not None:
                 lock.close()
@@ -259,6 +315,54 @@ def create_app(
         result = stats_of(request).update_settings(body.daily_goal_minutes)
         await request.app.state.hub.stats_changed()
         return result
+
+    # -- assistant -------------------------------------------------------------
+
+    async def after_chat(request: Request, tools: list[str]) -> None:
+        """A tool may have changed sessions or tasks: tell the app right away."""
+        hub = request.app.state.hub
+        await hub.refresh()
+        if any(name.startswith("task_") for name in tools):
+            await hub.broadcast([{"type": "tasks_changed"}])
+
+    @app.post("/chat")
+    async def chat(body: ChatRequest, request: Request) -> dict[str, Any]:
+        """Always 200: problems (Ollama down, bad tool call) come back as ``kind``."""
+        result = await request.app.state.assistant.handle(body.message)
+        await after_chat(request, result.tools)
+        return result.to_json()
+
+    @app.post("/chat/confirm")
+    async def chat_confirm(body: ConfirmRequest, request: Request) -> dict[str, Any]:
+        result = await request.app.state.assistant.confirm(body.id, body.approve)
+        await after_chat(request, result.tools)
+        return result.to_json()
+
+    @app.get("/chat/history")
+    def chat_history(request: Request) -> dict[str, Any]:
+        return {"messages": request.app.state.chatlog.today()}
+
+    @app.get("/chat/status")
+    async def chat_status(request: Request) -> dict[str, Any]:
+        """Is Ollama up and is the model pulled? (``problem`` says what's wrong.)"""
+        return await request.app.state.assistant.status()
+
+    @app.get("/tasks")
+    def list_tasks(
+        request: Request, status: Literal["open", "done", "all"] = "open"
+    ) -> dict[str, Any]:
+        tasks: TaskService = request.app.state.tasks
+        return {"tasks": [tasks.to_json(t) for t in tasks.list(status)]}
+
+    @app.post("/tasks/{task_id}/done")
+    async def mark_task(task_id: int, body: DoneRequest, request: Request) -> dict[str, Any]:
+        tasks: TaskService = request.app.state.tasks
+        try:
+            task = tasks.set_done(task_id, body.done)
+        except TaskError as e:
+            return JSONResponse(status_code=404, content={"detail": str(e)})  # type: ignore[return-value]
+        await request.app.state.hub.broadcast([{"type": "tasks_changed"}])
+        return {"task": tasks.to_json(task)}
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:

@@ -6,6 +6,7 @@ herbie start "Reading" --pomodoro     # 25/5 Pomodoro (--focus / --break to chan
 herbie start "Lab report"             # open-ended stopwatch
 herbie pause | resume | status | end
 herbie recover resume|close           # after a crash
+herbie chat "pause the music"         # talk to Herbie (needs Ollama; asks before deleting)
 """
 
 from __future__ import annotations
@@ -29,13 +30,18 @@ class CliError(Exception):
     pass
 
 
-def request(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+CHAT_TIMEOUT = 120  # a cold local model can take a while to load
+
+
+def request(
+    method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 5
+) -> dict[str, Any]:
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
         base_url() + path, data=data, method=method, headers={"Content-Type": "application/json"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as e:
         try:
@@ -104,6 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("pause", "resume", "end", "status"):
         sub.add_parser(name)
 
+    p_chat = sub.add_parser("chat", help="talk to Herbie (local Ollama model)")
+    p_chat.add_argument("message", nargs="+")
+
     p_rec = sub.add_parser("recover", help="resume or close a session interrupted by a crash")
     p_rec.add_argument("action", choices=["resume", "close"])
     return parser
@@ -126,6 +135,23 @@ def start_payload(args: argparse.Namespace) -> dict[str, Any]:
     return {"subject": args.subject, "mode": "stopwatch"}
 
 
+def ask_yes_no(prompt: str) -> bool:
+    if not sys.stdin.isatty():
+        return False  # never confirm a deletion nobody answered
+    return input(f"{prompt} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def chat(message: str) -> str:
+    """One chat turn. A destructive request is confirmed here, in the terminal."""
+    result = request("POST", "/chat", {"message": message}, CHAT_TIMEOUT)
+    if result.get("kind") == "confirm" and result.get("confirm"):
+        confirm = result["confirm"]
+        approve = ask_yes_no(confirm["prompt"])
+        body = {"id": confirm["id"], "approve": approve}
+        result = request("POST", "/chat/confirm", body, CHAT_TIMEOUT)
+    return result["reply"]
+
+
 def run(argv: list[str] | None = None) -> str:
     args = build_parser().parse_args(argv)
     match args.command:
@@ -145,6 +171,8 @@ def run(argv: list[str] | None = None) -> str:
             )
         case "status":
             return describe(request("GET", "/session/current")["session"])
+        case "chat":
+            return chat(" ".join(args.message))
         case "recover":
             body = {"action": args.action}
             return describe(request("POST", "/session/recovery", body)["session"])

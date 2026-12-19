@@ -5,6 +5,8 @@ description = "Herbie backend: focus sessions and laptop assistant"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
+    "httpx>=0.29.0",
+    "sympy>=1.14.0",
     "uvicorn>=0.30",
     "websockets>=13",
 ]

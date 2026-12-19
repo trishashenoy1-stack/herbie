@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -58,6 +58,40 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- v3: assistant data.
+CREATE TABLE IF NOT EXISTS tasks (
+    id           INTEGER PRIMARY KEY,
+    title        TEXT    NOT NULL CHECK (length(trim(title)) > 0),
+    due_at       TEXT,                 -- UTC; for all-day tasks 09:00 local on the due date
+    all_day      INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT    NOT NULL,
+    done_at      TEXT,
+    notified_at  TEXT                  -- when Herbie told me it was due
+);
+
+CREATE INDEX IF NOT EXISTS tasks_by_state ON tasks (done_at, due_at);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id            INTEGER PRIMARY KEY,
+    message       TEXT NOT NULL,
+    fire_at       TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    fired_at      TEXT,                -- set once the app actually received it
+    cancelled_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS reminders_pending ON reminders (fired_at, cancelled_at, fire_at);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id          INTEGER PRIMARY KEY,
+    day         TEXT NOT NULL,         -- local date, so each day starts a fresh conversation
+    role        TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS chat_by_day ON chat_messages (day, id);
 """
 
 

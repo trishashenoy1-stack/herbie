@@ -140,14 +140,18 @@ class Hub:
         self.watcher = watcher
         self.clients: set[WebSocket] = set()
 
-    async def broadcast(self, events: list[Event]) -> None:
+    async def broadcast(self, events: list[Event]) -> int:
+        """Send events to every client. Returns how many sends succeeded (0 = nobody heard)."""
+        sent = 0
         for event in events:
             text = json.dumps(event)
             for ws in list(self.clients):
                 try:
                     await ws.send_text(text)
+                    sent += 1
                 except Exception:  # client went away mid-send
                     self.clients.discard(ws)
+        return sent
 
     async def refresh(self, tick: bool = False) -> None:
         await self.broadcast(self.watcher.check(tick=tick))

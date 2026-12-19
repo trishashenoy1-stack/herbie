@@ -37,3 +37,9 @@ def service(db_path, clock) -> SessionService:
     conn = db.connect(db_path)
     yield SessionService(conn, clock)
     conn.close()
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Async tests use anyio's pytest plugin (already installed with httpx/starlette)."""
+    return "asyncio"
