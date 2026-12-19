@@ -10,6 +10,7 @@ import {
   startBlockedReason,
   ringFor,
   roamAllowed,
+  fitTrail,
   roamVisuals,
   startRequest,
 } from './view.js';
@@ -117,6 +118,15 @@ const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let sentAllowed = null;
 
 /** Tell the main process whether it is quiet enough for him to wander. */
+let roamEnabled = false;
+let wantsWander = false;
+let moving = false;
+
+/** While he hovers (roaming on, quiet, not mid-flight) he drifts in a small circle (CSS only). */
+function applyWander() {
+  el.herbie.classList.toggle('wander', wantsWander && !moving);
+}
+
 function syncRoam() {
   const allowed = roamAllowed({
     session: state.session,
@@ -126,18 +136,36 @@ function syncRoam() {
     thinking: state.thinking,
     celebrating: Date.now() < state.celebrateUntil,
   });
+  wantsWander = allowed && roamEnabled;
+  applyWander();
   if (allowed === sentAllowed) return;
   sentAllowed = allowed;
   api.roamAllowed(allowed);
 }
 
 /** Lean and trail while he flies; main sends a message per frame, nothing when idle. */
+let wasSpinning = false;
 api.onRoam((msg) => {
-  const { tilt, trail, trailAngle } = roamVisuals(msg, { calm: calmMotion.matches });
-  el.art.style.rotate = tilt ? `${tilt.toFixed(1)}deg` : '';
+  const { tilt, rot, trail, trailAngle } = roamVisuals(msg, { calm: calmMotion.matches });
+  // A spin turns every frame and ends upright: no easing, or it would wind back at the end.
+  const spinning = rot !== 0;
+  if (spinning || wasSpinning) el.art.style.transition = 'none';
+  el.art.style.rotate = tilt || rot ? `${(tilt + rot).toFixed(1)}deg` : '';
+  if (!spinning && wasSpinning) requestAnimationFrame(() => (el.art.style.transition = ''));
+  wasSpinning = spinning;
+  moving = Boolean(msg.moving);
+  applyWander();
   el.trail.classList.toggle('hidden', trail === 0);
   if (trail > 0) {
-    el.trail.style.width = `${trail + el.herbie.offsetWidth / 2}px`;
+    const box = el.herbie.getBoundingClientRect();
+    const wanted = trail + box.width / 2; // the trail starts at his centre
+    const width = fitTrail(
+      wanted,
+      trailAngle,
+      { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+      { w: window.innerWidth, h: window.innerHeight },
+    );
+    el.trail.style.width = `${width}px`;
     el.trail.style.transform = `rotate(${trailAngle.toFixed(1)}deg)`;
     el.trail.style.opacity = String(Math.min(1, 0.35 + trail / 140));
   }
@@ -152,6 +180,8 @@ const roamEl = {
 };
 
 function showRoamSettings(settings) {
+  roamEnabled = settings.enabled;
+  syncRoam();
   roamEl.toggle.checked = settings.enabled;
   for (const b of roamEl.speeds)
     b.setAttribute('aria-checked', String(b.dataset.speed === settings.speed));

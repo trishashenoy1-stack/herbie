@@ -159,8 +159,13 @@ Herbie is a virtual desktop companion with two jobs:
     loader/validator) · `src/float.js` (where Herbie floats to).
   - **Roaming** (`src/roam.js` pure geometry/target picking/paths, `src/roamer.js` the
     `Roamer` state machine with injected clock/rng/adapter, both unit-tested). When nothing
-    is going on he flies to a random spot on the current screen every 20–60 s (eased glide,
-    tilt toward travel, speed trail; sometimes a loop or a zip), then hovers. Only the main
+    is going on he flies to a random spot on the current screen every 5–15 s: a snappy glide
+    (quick off the mark, slight overshoot, settles; kept on screen), leaning up to 28° into the
+    flight with a speed trail up to 240 px (cut where the window ends), or a trick: loop,
+    zigzag, quick spin, zip to the far edge, or an excited burst of 2–3 hops (never the same
+    trick twice running; zoomier settings pick tricks more often). Speeds (px/s): chill 450,
+    normal 900, zoomy 1800. Between trips he drifts in a small CSS-only circle (class `wander`,
+    GPU-composited, so idle costs no timer; off during sessions, panel, chat and bubbles). Only the main
     process moves the window (~60 fps timer that exists only while flying; no timer when
     parked). Rules: roam only if enabled and the renderer says it's allowed (`roamAllowed`
     in `view.js`: no session, panel, chat box, bubble, thinking or celebration); otherwise
@@ -171,8 +176,8 @@ Herbie is a virtual desktop companion with two jobs:
     a mouse heading for a click can still reach him. Clicking mid-flight stops him
     (`roam-stop`) and opens the chat, and he flies home as it opens.
     macOS keeps a window's top edge inside the work area, so while roaming the window
-    shrinks to a compact strip that keeps his screen position and grows back to full
-    size at home. Click-through while he moves: main checks the real cursor each frame
+    shrinks to a compact strip (240 px wider to the left, for the trail) that keeps his screen
+    position and grows back to full size at home. Click-through while he moves: main checks the real cursor each frame
     and tells the renderer (`over`) whether to be clickable.
     Settings (panel footer: Roaming switch, speed chill/normal/zoomy) persist in
     `<userData>/roam.json`; the home position in `window.json`. macOS Reduce motion only

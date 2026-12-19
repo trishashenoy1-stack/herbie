@@ -12,6 +12,8 @@
 import {
   allowedRange,
   AVOID_RADIUS,
+  buildBurst,
+  clampPoint,
   planFlight,
   CURSOR_CALM_PX_PER_S,
   distance,
@@ -24,6 +26,7 @@ import {
   pickKind,
   pickTarget,
   pickZipTarget,
+  spinDegrees,
 } from './roam.js';
 
 const WATCH_MS = 250; // how often a parked, roamed-away Herbie checks on the cursor
@@ -42,7 +45,7 @@ export class Roamer {
    * @param {{x:number,y:number}} deps.home
    * @param {{enabled:boolean,speed:string}} deps.settings
    * @param {(home: {x:number,y:number}) => void} [deps.onHomeChange]
-   * @param {(rng: () => number) => number} [deps.delay]  ms until the next trip (default 20-60 s)
+   * @param {(rng: () => number) => number} [deps.delay]  ms until the next trip (default 5-15 s)
    */
   constructor(deps) {
     this.d = deps;
@@ -61,6 +64,7 @@ export class Roamer {
     this.cursorSample = null;
     this.cursorSpeed = 0;
     this.waiting = []; // run when he next arrives home
+    this.lastKind = null; // so the same trick doesn't come up twice in a row
   }
 
   // ------------------------------------------------------------ queries
@@ -215,11 +219,22 @@ export class Roamer {
     this.cancelRoam = null;
     if (!this.active || this.flight) return;
     const ctx = this.#context();
-    const kind = pickKind(this.rng);
-    const to = kind === 'zip' ? pickZipTarget(ctx) : pickTarget(ctx);
-    const plan = planFlight(kind, ctx.from, to, ctx.range); // loops that would leave the screen become glides
+    const kind = pickKind(this.rng, this.settings.speed, this.lastKind);
+    let to;
+    let path;
+    let flown = kind;
+    if (kind === 'burst') {
+      ({ to, path } = buildBurst(ctx));
+    } else {
+      to = kind === 'zip' ? pickZipTarget(ctx) : pickTarget(ctx);
+      // Loops and zigzags that would leave the screen become glides.
+      ({ kind: flown, path } = planFlight(kind, ctx.from, to, ctx.range));
+    }
+    this.lastKind = flown;
     this.#ensureCompact();
-    this.#fly(plan.kind, to, () => this.#landed(), plan.path);
+    this.#fly(flown, to, () => this.#landed(), path, {
+      turns: flown === 'spin' ? (this.rng() < 0.3 ? 2 : 1) : 0,
+    });
   }
 
   #landed() {
@@ -268,7 +283,7 @@ export class Roamer {
 
   // ------------------------------------------------------------ flying
 
-  #fly(kind, to, onDone, plannedPath) {
+  #fly(kind, to, onDone, plannedPath, { turns = 0 } = {}) {
     this.dirty = true;
     const from = this.d.adapter.getOrigin();
     const path = plannedPath ?? planFlight(kind, from, to, null).path;
@@ -279,8 +294,14 @@ export class Roamer {
       path,
       onDone,
       start: this.d.now(),
-      duration: flightDuration(kind, path.length, this.settings.speed),
+      duration: flightDuration(kind, path.length, this.settings.speed, path.hops),
       ease: easingFor(kind),
+      turns,
+      // Snappy flights swing past the target: keep that on screen. (Home, float and flee
+      // are gentle and end exactly where asked.)
+      range: ['home', 'float', 'flee'].includes(kind)
+        ? null
+        : allowedRange(this.d.adapter.area(), this.d.size()),
       last: { p: from, t: this.d.now() },
     };
     this.d.frames.start(() => this.tick());
@@ -292,7 +313,8 @@ export class Roamer {
     if (!f) return;
     const now = this.d.now();
     const t = Math.min(1, (now - f.start) / f.duration);
-    const pos = t >= 1 ? f.to : f.path.at(f.ease(t));
+    const raw = t >= 1 ? f.to : f.path.at(f.ease(t));
+    const pos = f.range ? clampPoint(f.range, raw) : raw;
     const p = { x: Math.round(pos.x), y: Math.round(pos.y) };
     this.d.adapter.setOrigin(p);
 
@@ -310,7 +332,7 @@ export class Roamer {
       this.over = over;
       this.d.adapter.clickThrough(over);
     }
-    this.#announce(t < 1, vx, vy);
+    this.#announce(t < 1, vx, vy, f.turns ? spinDegrees(f.turns, t) : 0);
 
     if (t >= 1) {
       this.d.frames.stop();
@@ -331,8 +353,9 @@ export class Roamer {
     }
   }
 
-  #announce(moving, vx, vy) {
-    this.d.adapter.send({ type: 'roam', moving, vx, vy, over: this.over });
+  /** `rot`: degrees the art has spun so far (a spin trick), on top of the tilt. */
+  #announce(moving, vx, vy, rot = 0) {
+    this.d.adapter.send({ type: 'roam', moving, vx, vy, rot, over: this.over });
     if (!moving && this.dirty) {
       this.dirty = false;
       this.d.adapter.clickThrough(this.over); // settle click-through for where he ended up

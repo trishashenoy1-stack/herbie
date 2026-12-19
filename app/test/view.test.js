@@ -218,7 +218,7 @@ test('Herbie says what is wrong with the backend, briefly', () => {
   for (const p of ['outdated', 'stream', 'unreachable']) assert.ok(lines.offline(p).length <= 90);
 });
 
-import { roamAllowed, roamVisuals } from '../renderer/view.js';
+import { fitTrail, roamAllowed, roamVisuals } from '../renderer/view.js';
 
 const quiet = {
   session: null,
@@ -261,6 +261,7 @@ test('flight visuals: lean into the direction, trail behind, nothing when still'
   assert.ok(Math.abs(up.trailAngle - 90) < 1e-9); // trailing downward (screen y grows down)
   assert.deepEqual(roamVisuals({ moving: false, vx: 0, vy: 0 }), {
     tilt: 0,
+    rot: 0,
     trail: 0,
     trailAngle: 0,
   });
@@ -269,7 +270,25 @@ test('flight visuals: lean into the direction, trail behind, nothing when still'
 test('with Reduce motion on there is no tilt and no trail', () => {
   assert.deepEqual(roamVisuals({ moving: true, vx: 900, vy: 100 }, { calm: true }), {
     tilt: 0,
+    rot: 0,
     trail: 0,
     trailAngle: 0,
   });
+});
+
+test('a spin trick adds its rotation to the lean', () => {
+  assert.equal(roamVisuals({ moving: true, vx: 300, vy: 0, rot: 200 }).rot, 200);
+  assert.equal(roamVisuals({ moving: true, vx: 300, vy: 0 }).rot, 0);
+  assert.equal(roamVisuals({ moving: true, vx: 300, vy: 0, rot: 200 }, { calm: true }).rot, 0);
+});
+
+test('the trail is cut where the window ends', () => {
+  const center = { x: 300, y: 200 };
+  const viewport = { w: 620, h: 222 };
+  assert.equal(fitTrail(150, 180, center, viewport), 150); // room to the left
+  assert.equal(fitTrail(900, 180, center, viewport), 300); // runs out at the left edge
+  assert.equal(fitTrail(900, 0, center, viewport), 320); // and at the right edge
+  assert.ok(Math.abs(fitTrail(900, 90, center, viewport) - 22) < 1e-6); // straight down: 22 px
+  assert.ok(Math.abs(fitTrail(900, 270, center, viewport) - 200) < 1e-6); // straight up
+  assert.ok(fitTrail(900, 45, center, viewport) <= 22 * Math.SQRT2 + 1e-6);
 });

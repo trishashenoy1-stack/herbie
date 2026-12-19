@@ -20,6 +20,7 @@ import {
   boundsFor,
   clampPoint,
   compactHeight,
+  TRAIL_ROOM,
   HEADROOM,
   normalizeSettings,
   nextDelayMs,
@@ -133,7 +134,9 @@ const roamAdapter = {
   setCompact(on) {
     const origin = originOf(win.getBounds(), insets);
     const height = on ? compactHeight(insets, insets.bottom) : WIN_HEIGHT;
-    win.setBounds(boundsFor(origin, { width: WIN_WIDTH, height }, insets));
+    // Wider to the left while roaming, so a long speed trail has room behind him.
+    const width = on ? WIN_WIDTH + TRAIL_ROOM : WIN_WIDTH;
+    win.setBounds(boundsFor(origin, { width, height }, insets));
   },
   area: () => areaAt(originOf(win.getBounds(), insets)),
   cursor: () => screen.getCursorScreenPoint(),

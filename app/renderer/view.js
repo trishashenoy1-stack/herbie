@@ -190,6 +190,22 @@ export function startRequest({ subject, mode, minutes, focus, brk }) {
 // ---------------------------------------------------------------- roaming
 
 /**
+ * How wide the trail may be so it stays inside the window: it starts at his centre and runs
+ * `angle` degrees (screen coordinates), and is cut where it would meet the window's edge.
+ */
+export function fitTrail(wanted, angle, center, viewport) {
+  const rad = (angle * Math.PI) / 180;
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+  const room = (pos, size, d) =>
+    Math.abs(d) < 1e-6 ? Infinity : (d > 0 ? size - pos : pos) / Math.abs(d);
+  return Math.max(
+    0,
+    Math.min(wanted, room(center.x, viewport.w, dx), room(center.y, viewport.h, dy)),
+  );
+}
+
+/**
  * May he wander right now? Only when nothing is going on: no session (he stays calm and at
  * home), no chat box or panel open, nothing he is saying, no model work in progress.
  */
@@ -197,12 +213,16 @@ export function roamAllowed({ session, panelOpen, chatOpen, bubble, thinking, ce
   return !(session || panelOpen || chatOpen || bubble || thinking || celebrating);
 }
 
-/** What the renderer draws for a roam message: lean into the flight, trail behind him. */
+/**
+ * What the renderer draws for a roam message: lean into the flight (plus any trick spin),
+ * trail behind him.
+ */
 export function roamVisuals(msg, { calm = false } = {}) {
-  if (calm || !msg?.moving) return { tilt: 0, trail: 0, trailAngle: 0 };
+  if (calm || !msg?.moving) return { tilt: 0, rot: 0, trail: 0, trailAngle: 0 };
   const speed = Math.hypot(msg.vx, msg.vy);
   return {
     tilt: tiltDegrees(msg.vx),
+    rot: Number(msg.rot) || 0,
     trail: trailLength(speed),
     // The trail points the way he came from.
     trailAngle: (Math.atan2(msg.vy, msg.vx) * 180) / Math.PI + 180,

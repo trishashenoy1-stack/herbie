@@ -106,13 +106,13 @@ test('roaming off in settings means he stays home even when it is quiet', () => 
   assert.equal(w.log.length, 0);
 });
 
-test('when it is quiet, his first trip comes 20-60 seconds later, not at once', () => {
+test('when it is quiet, his first trip comes 5-15 seconds later, not at once', () => {
   const w = world();
   w.roamer.setAllowed(true);
-  w.run(19_000);
+  w.run(4_000);
   assert.equal(w.log.length, 0, 'too early');
-  w.run(42_000);
-  assert.ok(w.log.length > 0, 'should have left by 61 s');
+  w.run(12_000);
+  assert.ok(w.log.length > 0, 'should have left by 16 s');
 });
 
 test('he lands somewhere new, inside the screen, and hovers there', () => {
@@ -181,8 +181,8 @@ test('a session starting (allowed -> false) sends him straight home and hands ba
 test('a session starting mid-flight turns him round immediately', () => {
   const w = world();
   w.roamer.setAllowed(true);
-  w.run(21_000);
-  while (!w.roamer.flying) w.run(500);
+  w.run(16_000);
+  while (!w.roamer.flying) w.run(16); // flights are short now: don't step past one
   w.run(100);
   assert.ok(w.roamer.flying);
   w.roamer.setAllowed(false);
@@ -213,14 +213,14 @@ test('turning roaming off in the panel brings him home too', () => {
   assert.deepEqual(w.origin, HOME);
 });
 
-test('becoming quiet again starts a fresh 20-60 s wait, not an instant trip', () => {
+test('becoming quiet again starts a fresh 5-15 s wait, not an instant trip', () => {
   const w = world();
   w.roamer.setAllowed(true);
   w.roamer.setAllowed(false);
   w.run(MINUTE);
   w.roamer.setAllowed(true);
   const before = w.log.length;
-  w.run(15_000);
+  w.run(4_000);
   assert.equal(w.log.length, before);
 });
 
@@ -259,7 +259,7 @@ test('he does not dodge when he is at home (the cursor can always reach him ther
   const w = world();
   w.roamer.setAllowed(true);
   w.cursor = { x: HOME.x + 75, y: HOME.y + 75 };
-  w.run(19_000);
+  w.run(4_000);
   assert.deepEqual(w.origin, HOME);
 });
 
@@ -348,4 +348,60 @@ test('idle means idle: nothing is scheduled to run frames when he is not moving'
   w.roamer.setAllowed(true);
   w.run(5000);
   assert.equal(w.frame, null, 'no animation loop while waiting');
+});
+
+test('over a long idle spell he flies every trick, on every speed, and always stays on screen', () => {
+  for (const speed of ['chill', 'normal', 'zoomy']) {
+    const w = world({ settings: { enabled: true, speed }, seed: 7 });
+    w.roamer.setAllowed(true);
+    const kinds = new Set();
+    for (let i = 0; i < 40 * 60 * 20; i++) {
+      w.run(50);
+      if (w.roamer.flight) kinds.add(w.roamer.flight.kind);
+    }
+    for (const k of ['glide', 'loop', 'zigzag', 'spin', 'zip', 'burst']) {
+      assert.ok(kinds.has(k) || speed === 'chill', `${speed} never flew a ${k}: ${[...kinds]}`);
+    }
+    for (const p of w.log) {
+      assert.ok(
+        p.x >= range.minX - 1 &&
+          p.x <= range.maxX + 1 &&
+          p.y >= range.minY - 1 &&
+          p.y <= range.maxY + 1,
+        `${speed}: left the screen at ${JSON.stringify(p)}`,
+      );
+    }
+  }
+});
+
+test('a spin sends a growing rotation, ends upright, and tricks never repeat back to back', () => {
+  const w = world({ settings: { enabled: true, speed: 'zoomy' }, seed: 4 });
+  w.roamer.setAllowed(true);
+  const order = [];
+  for (let i = 0; i < 20 * 60 * 20; i++) {
+    w.run(50);
+    const k = w.roamer.flight?.kind;
+    if (k && order.at(-1) !== k) order.push(k);
+  }
+  const spun = w.messages.filter((m) => m.rot > 0);
+  assert.ok(spun.length > 10, 'some spin frames');
+  assert.ok(
+    spun.some((m) => m.rot > 300),
+    'a whole turn',
+  );
+  assert.equal(w.messages.at(-1).rot, 0);
+  for (let i = 1; i < order.length; i++) {
+    if (!['glide', 'home', 'flee', 'float'].includes(order[i]))
+      assert.notEqual(order[i], order[i - 1]);
+  }
+});
+
+test('zoomy flies noticeably faster than normal', () => {
+  const peak = (speed) => {
+    const w = world({ settings: { enabled: true, speed }, seed: 9 });
+    w.roamer.setAllowed(true);
+    w.run(10 * MINUTE);
+    return Math.max(...w.messages.filter((m) => m.moving).map((m) => Math.hypot(m.vx, m.vy)));
+  };
+  assert.ok(peak('zoomy') > peak('normal') * 1.3, `${peak('zoomy')} vs ${peak('normal')}`);
 });

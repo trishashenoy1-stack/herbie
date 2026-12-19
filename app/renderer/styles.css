@@ -944,6 +944,20 @@ button.link:hover {
   font-size: 12px;
 }
 
+/* Hovering while roaming is on: a slow little circle (8px), staying upright. */
+@keyframes wander {
+  from {
+    transform: translateX(-8px) rotate(0deg) translateX(8px) rotate(0deg);
+  }
+  to {
+    transform: translateX(-8px) rotate(360deg) translateX(8px) rotate(-360deg);
+  }
+}
+
+.herbie.wander {
+  animation: wander 6s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
