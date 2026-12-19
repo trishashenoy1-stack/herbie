@@ -71,6 +71,9 @@ class Tool:
     run: Run
     required: tuple[str, ...] = ()
     destructive: bool = False
+    # Only looks things up or calculates; changes nothing. Offered even when a message gives
+    # no clue what it wants, so a small model can't start, delete or open things by guessing.
+    readonly: bool = False
     # Destructive tools resolve their target first (so the question can name it).
     prepare: Callable[[ToolContext, Args], Confirmation] | None = None
     # Cross-field check, e.g. "volume 'set' needs a level". Raise InvalidToolCall.
@@ -205,12 +208,29 @@ class ToolRegistry:
     def get(self, name: str) -> Tool:
         return self._tools[name]
 
-    def schemas(self) -> list[dict[str, Any]]:
-        return [t.schema() for t in self._tools.values()]
+    @staticmethod
+    def _offered(tool: Tool, groups: frozenset[str] | None, readonly_only: bool) -> bool:
+        if readonly_only and not tool.readonly:
+            return False
+        return groups is None or tool.group in groups
 
-    def prepare(self, name: str, raw_args: Any) -> PreparedCall:
+    def schemas(
+        self, groups: frozenset[str] | None = None, readonly_only: bool = False
+    ) -> list[dict[str, Any]]:
+        """Schemas for the model: only the ``groups`` a message is about, and with
+        ``readonly_only`` nothing that changes anything. (None = every group.)"""
+        return [t.schema() for t in self._tools.values() if self._offered(t, groups, readonly_only)]
+
+    def prepare(
+        self,
+        name: str,
+        raw_args: Any,
+        groups: frozenset[str] | None = None,
+        readonly_only: bool = False,
+    ) -> PreparedCall:
         tool = self._tools.get(name)
-        if tool is None:
+        # A tool that wasn't offered for this message can't be called, even if it exists.
+        if tool is None or not self._offered(tool, groups, readonly_only):
             raise InvalidToolCall(f"unknown tool {name!r}")
         return PreparedCall(tool, validate_args(tool, raw_args))
 

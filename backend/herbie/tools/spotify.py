@@ -90,6 +90,7 @@ TOOLS = [
     Tool(
         name="spotify_now_playing",
         group="spotify",
+        readonly=True,
         description="What song is playing on Spotify right now.",
         properties={},
         run=now_playing,

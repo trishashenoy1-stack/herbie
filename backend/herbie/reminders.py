@@ -98,6 +98,8 @@ class ReminderService:
         needle = text.casefold()
         pending = self.upcoming()
         matches = [r for r in pending if needle in r.message.casefold()]
+        if not matches:  # the model passed a longer phrase that contains the message
+            matches = [r for r in pending if len(r.message) >= 4 and r.message.casefold() in needle]
         if not matches:
             raise ReminderNotFound(f"I can't find a pending reminder matching '{text}'.")
         if len(matches) > 1:

@@ -20,7 +20,7 @@ from typing import Any
 
 from herbie.chatlog import ChatLog
 from herbie.llm import ChatModel, ModelMessage, OllamaError, ToolCall, problem_message
-from herbie.router import Route, route
+from herbie.router import Route, route, tool_groups
 from herbie.sessions import Clock
 from herbie.tools import (
     InvalidToolCall,
@@ -53,6 +53,13 @@ AGENT_PROMPT = (
 )
 
 MISUNDERSTOOD = "Oops, I fumbled that one"
+
+# Sent once when a message that sounds like a job gets a reply with no tool call at all.
+# Small models sometimes just *say* "Done!" without doing anything.
+NUDGE = (
+    "(Note: you didn't call a tool. If I asked you to do something or to look something "
+    "up, call the right tool now. If I was only chatting, just reply normally.)"
+)
 
 
 @dataclass
@@ -172,16 +179,28 @@ class Assistant:
             *self.chatlog.for_model(),
             {"role": "user", "content": text},
         ]
-        schemas = self.registry.schemas()
+        # Only the tools this message is about. With no clue what it wants, only read-only
+        # tools: a small model must not start, delete or open things by guessing.
+        groups = tool_groups(text)
+        readonly_only = groups is None
+        schemas = self.registry.schemas(groups, readonly_only)
         used: list[str] = []
         last_result = ""
+        nudged = False
         for _ in range(MAX_STEPS):
             reply = await self.model.chat(messages, schemas, max_tokens=400)
             if not reply.tool_calls:
+                if groups is not None and not used and not nudged:
+                    nudged = True  # once: either call the tool or say it was just chat
+                    messages += [
+                        {"role": "assistant", "content": reply.content},
+                        {"role": "user", "content": NUDGE},
+                    ]
+                    continue
                 final = reply.content.strip() or last_result or "Done!"
                 return ChatResult(final, "tool" if used else "chat", tools=used)
 
-            prepared = self._prepare(reply.tool_calls)
+            prepared = self._prepare(reply.tool_calls, groups, readonly_only)
             if isinstance(prepared, ChatResult):
                 prepared.tools = used
                 return prepared
@@ -189,6 +208,8 @@ class Assistant:
             if staged is not None:
                 return staged
 
+            for call in prepared:
+                log.info("tool call: %s %s", call.tool.name, call.args)
             messages.append(_assistant_turn(reply, prepared))
             for call in prepared:
                 try:
@@ -208,12 +229,19 @@ class Assistant:
                 messages.append({"role": "tool", "tool_name": call.tool.name, "content": result})
         return ChatResult(last_result or "That took too many steps.", "tool", tools=used)
 
-    def _prepare(self, calls: tuple[ToolCall, ...]) -> list[PreparedCall] | ChatResult:
+    def _prepare(
+        self,
+        calls: tuple[ToolCall, ...],
+        groups: frozenset[str] | None = None,
+        readonly_only: bool = False,
+    ) -> list[PreparedCall] | ChatResult:
         """Validate every call. One bad call means none run, and Herbie asks to rephrase."""
         prepared: list[PreparedCall] = []
         for call in calls:
             try:
-                prepared.append(self.registry.prepare(call.name, call.arguments))
+                prepared.append(
+                    self.registry.prepare(call.name, call.arguments, groups, readonly_only)
+                )
             except InvalidToolCall as e:
                 log.info("invalid tool call: %s", e)
                 return ChatResult(_rephrase(e.hint), "clarify")

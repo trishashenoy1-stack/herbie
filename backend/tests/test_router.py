@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from herbie.router import Route, parse_label, quick_route, route
+from herbie.router import Route, parse_label, quick_route, route, tool_groups
 from tests.fakes import FakeModel, say
 
 pytestmark = pytest.mark.anyio
@@ -58,3 +58,28 @@ async def test_unsure_messages_get_a_one_word_label_from_the_model():
     assert await route(model, "what is the capital of France?") is Route.TASK
     assert await route(model, "why is the sky blue") is Route.TASK  # unclear -> TASK
     assert all(r["tools"] is None and r["max_tokens"] <= 10 for r in model.requests)
+
+
+@pytest.mark.parametrize(
+    ("text", "groups"),
+    [
+        ("what are my tasks?", {"tasks"}),
+        ("pause the music", {"spotify"}),  # never offers focus_control: can't pause a session
+        ("stop the song", {"spotify"}),
+        ("pause my focus session", {"focus"}),
+        ("pause", {"focus", "spotify"}),  # genuinely ambiguous: offer both
+        ("add a task to finish the ODE sheet by Monday", {"tasks"}),
+        ("remind me in 10 min", {"timers"}),
+        ("how long have I studied today?", {"focus"}),
+        ("what is 15% of 80", {"math"}),
+        ("start a 25 minute pomodoro", {"focus"}),
+        ("cancel the stretch reminder", {"timers"}),
+    ],
+)
+def test_the_agent_is_only_offered_the_tools_a_message_is_about(text, groups):
+    assert tool_groups(text) == frozenset(groups)
+
+
+@pytest.mark.parametrize("text", ["what is the capital of France?", "why is the sky blue"])
+def test_no_clue_means_every_tool(text):
+    assert tool_groups(text) is None

@@ -74,6 +74,18 @@ def test_descriptions_are_short(registry):
         assert len(tool["function"]["description"]) < 160, tool["function"]["name"]
 
 
+def test_read_only_tools_are_exactly_the_ones_that_change_nothing(registry):
+    readonly = {n for n in registry.names if registry.get(n).readonly}
+    assert readonly == {
+        "focus_today", "task_list", "timer_list", "spotify_now_playing",
+        "math_calc", "math_convert", "math_symbolic",
+    }  # fmt: skip
+    assert not any(registry.get(n).destructive for n in readonly)
+    assert {t["function"]["name"] for t in registry.schemas(readonly_only=True)} == readonly
+    with pytest.raises(InvalidToolCall):
+        registry.prepare("task_add", {"title": "x"}, readonly_only=True)
+
+
 def test_only_delete_and_cancel_are_destructive(registry):
     destructive = {n for n in registry.names if registry.get(n).destructive}
     assert destructive == {"task_delete", "timer_cancel"}

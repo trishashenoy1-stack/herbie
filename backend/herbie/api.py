@@ -377,4 +377,10 @@ def create_app(
 def serve(port: int = PORT) -> None:
     import uvicorn
 
+    # Show the assistant's tool calls in the console (names and arguments, nothing else).
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s: %(message)s"))
+    herbie_log = logging.getLogger("herbie")
+    herbie_log.addHandler(handler)
+    herbie_log.setLevel(logging.INFO)
     uvicorn.run(create_app(), host=HOST, port=port, log_level="info")

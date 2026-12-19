@@ -54,6 +54,41 @@ def quick_route(text: str) -> Route | None:
     return None
 
 
+# Which tool groups a message is about. A small model given every tool will sometimes call
+# one nobody asked for, so the agent is only offered the groups that match. No match (the
+# model labelled it TASK) means all of them.
+_MUSIC = re.compile(r"\b(?:music|song|songs|spotify|track|tracks|playlist|album)\b", re.IGNORECASE)
+_GROUP_WORDS: dict[str, re.Pattern[str]] = {
+    group: re.compile(pattern, re.IGNORECASE)
+    for group, pattern in {
+        "focus": r"\b(?:focus|session|pomodoro|study|studied|studying|stopwatch|countdown)\b",
+        "spotify": r"\b(?:play|skip|next|previous|prev|volume|louder|quieter)\b|" + _MUSIC.pattern,
+        "tasks": r"\b(?:task|tasks|todo|todos|to-do|to-dos|to do|complete|finish|tick|due|"
+        r"deadline|add|delete|remove)\b",
+        "timers": r"\b(?:remind|reminder|reminders|timer|timers|alarm|cancel|delete|remove)\b",
+        "system": r"\b(?:open|launch|volume|louder|quieter|mute|unmute|dnd|do not disturb)\b"
+        r"|https?://|www\.|\.(?:com|org|edu|net)\b",
+        "math": r"\b(?:calculate|compute|solve|integrate|derivative|differentiate|simplify|"
+        r"factor|expand|convert|sqrt|percent)\b|\d\s*[-+*/^]\s*\d|\d\s*%|\bhow (?:many|much)\b",
+    }.items()
+}
+# "pause", "resume", "start", "end" and "stop" are also session controls, but not when the
+# message is about music: "pause the music" must never be able to pause a focus session.
+_SESSION_VERBS = re.compile(r"\b(?:pause|resume|start|end|stop)\b", re.IGNORECASE)
+
+
+def tool_groups(text: str) -> frozenset[str] | None:
+    """The tool groups worth offering for this message, or ``None`` for all of them."""
+    found = {g for g, pattern in _GROUP_WORDS.items() if pattern.search(text)}
+    if _SESSION_VERBS.search(text) and not _MUSIC.search(text):
+        found.add("focus")
+    # A bare "pause"/"resume" could mean either, unless the message says which.
+    says_pause = re.search(r"\b(?:pause|resume)\b", text, re.IGNORECASE)
+    if says_pause and (_MUSIC.search(text) or not _GROUP_WORDS["focus"].search(text)):
+        found.add("spotify")
+    return frozenset(found) or None
+
+
 _LABEL_PROMPT = (
     "Classify the user's message with ONE word.\n"
     "CHAT = small talk, jokes, opinions, questions about you, general knowledge.\n"

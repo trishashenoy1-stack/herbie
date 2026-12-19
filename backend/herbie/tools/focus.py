@@ -82,6 +82,7 @@ TOOLS = [
     Tool(
         name="focus_today",
         group="focus",
+        readonly=True,
         description="How long the user has studied/focused today, plus their streak.",
         properties={},
         run=today,

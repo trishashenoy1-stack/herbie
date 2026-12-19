@@ -84,6 +84,7 @@ TOOLS = [
     Tool(
         name="task_list",
         group="tasks",
+        readonly=True,
         description="List the user's to-dos (open ones unless asked otherwise).",
         properties={"status": {"type": "string", "enum": ["open", "done", "all"]}},
         run=list_tasks,

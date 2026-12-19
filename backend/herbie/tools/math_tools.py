@@ -169,6 +169,7 @@ TOOLS = [
     Tool(
         name="math_calc",
         group="math",
+        readonly=True,
         description=(
             "Calculate plain arithmetic exactly: + - * / ^ (), sqrt, sin, cos, log, "
             "pi, '15% of 80'. Trig uses radians."
@@ -180,6 +181,7 @@ TOOLS = [
     Tool(
         name="math_convert",
         group="math",
+        readonly=True,
         description="Convert a value between units (length, mass, time, speed, temperature...).",
         properties={
             "value": {"type": "number"},
@@ -192,6 +194,7 @@ TOOLS = [
     Tool(
         name="math_symbolic",
         group="math",
+        readonly=True,
         description=(
             "Algebra and calculus with letters: simplify, expand, factor, solve (use '=' "
             "for equations), diff, integrate (optional lower and upper limits)."

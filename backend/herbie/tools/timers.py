@@ -84,6 +84,7 @@ TOOLS = [
     Tool(
         name="timer_list",
         group="timers",
+        readonly=True,
         description="List pending timers and reminders.",
         properties={},
         run=list_timers,

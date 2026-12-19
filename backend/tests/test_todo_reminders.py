@@ -65,6 +65,29 @@ def test_resolve_by_number_or_title_fragment(tasks):
         tasks.resolve("unicorn")
 
 
+def test_a_longer_phrase_that_contains_the_title_still_resolves(tasks):
+    t = tasks.add("Finish the ODE sheet")
+    tasks.add("buy milk")
+    assert tasks.resolve("finish the ODE sheet by Monday").id == t.id
+    with pytest.raises(TaskNotFound):
+        tasks.resolve("learn the violin")
+
+
+def test_filler_words_in_a_reference_are_ignored(tasks):
+    t = tasks.add("Buy printer paper")
+    tasks.add("Read chapter 3")
+    assert tasks.resolve("printer paper task").id == t.id  # seen live
+    assert tasks.resolve("the printer paper").id == t.id
+    with pytest.raises(TaskNotFound):
+        tasks.resolve("the task")  # nothing but filler matches nothing
+
+
+def test_a_tiny_title_does_not_match_everything(tasks):
+    tasks.add("a")
+    with pytest.raises(TaskNotFound):
+        tasks.resolve("buy a thing")
+
+
 def test_ambiguous_references_are_never_guessed(tasks):
     tasks.add("read chapter 1")
     tasks.add("read chapter 2")
@@ -139,6 +162,11 @@ def test_reminder_references(reminders, clock):
         reminders.resolve("drink")
     with pytest.raises(ReminderNotFound):
         reminders.resolve("nothing")
+
+
+def test_reminder_reference_may_be_a_longer_phrase(reminders, clock):
+    r = reminders.add(clock() + timedelta(minutes=5), "stretch")
+    assert reminders.resolve("the stretch reminder").id == r.id
 
 
 def test_default_message(reminders, clock):

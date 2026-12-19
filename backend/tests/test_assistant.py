@@ -340,3 +340,83 @@ async def test_focus_tools_never_reveal_the_subject(make, clock):
     await env.assistant.handle("how long have I studied today?")
     tool_message = env.model.requests[1]["messages"][-1]["content"]
     assert "secret" not in tool_message
+
+
+# --- keeping a small model on task ----------------------------------------------------------
+
+
+def _offered(model: FakeModel) -> set[str]:
+    return {t["function"]["name"] for t in model.requests[0]["tools"]}
+
+
+async def test_only_the_relevant_tools_are_offered(make):
+    env = make(say("You have no tasks."), say("no calls"))
+    await env.assistant.handle("what are my tasks?")
+    assert _offered(env.model) == {"task_add", "task_list", "task_complete", "task_delete"}
+
+
+async def test_a_tool_that_was_not_offered_cannot_run_even_if_the_model_asks(make):
+    # A small model asked about tasks decides to start a session on its own.
+    env = make(call("focus_start", {"minutes": 50}))
+    result = await env.assistant.handle("what are my tasks?")
+    assert result.kind == "clarify"
+    assert env.ctx.sessions.current() is None  # nothing started
+
+
+async def test_pause_the_music_cannot_pause_a_focus_session(make):
+    env = make(call("focus_control", {"action": "pause"}))
+    env.ctx.sessions.start("ODE", "stopwatch")
+    result = await env.assistant.handle("pause the music")
+    assert result.kind == "clarify"
+    assert env.ctx.sessions.current().pauses == ()  # still running, never paused
+    assert env.runner.calls == []
+
+
+async def test_an_unclear_message_only_gets_read_only_tools(make):
+    env = make(say("TASK"), say("Hmm, what do you mean?"))  # the router's label, then a reply
+    await env.assistant.handle("work")
+    offered = set(_offered_names(env.model.requests[1]))
+    registry = build_registry()
+    assert offered == {n for n in registry.names if registry.get(n).readonly}
+    assert "focus_start" not in offered
+    assert "task_delete" not in offered
+    assert {"focus_today", "task_list", "math_calc"} <= offered
+
+
+async def test_one_unclear_word_cannot_start_a_session(make):
+    # Seen live: a bare "work" made a small model start a 25 minute Pomodoro.
+    env = make(say("TASK"), call("focus_start", {"minutes": 25, "pomodoro": True}))
+    result = await env.assistant.handle("work")
+    assert result.kind == "clarify"
+    assert env.ctx.sessions.current() is None
+
+
+def _offered_names(request) -> list[str]:
+    return [t["function"]["name"] for t in request["tools"]]
+
+
+async def test_saying_done_without_doing_it_gets_one_nudge(make):
+    env = make(
+        say("Task added: buy printer paper."),  # claimed, never called
+        call("task_add", {"title": "buy printer paper"}),
+        say("Added it!"),
+    )
+    result = await env.assistant.handle("add a task: buy printer paper")
+    assert [t.title for t in env.ctx.tasks.list()] == ["buy printer paper"]
+    assert result.tools == ["task_add"]
+    nudge = env.model.requests[1]["messages"][-1]
+    assert "didn't call a tool" in nudge["content"]
+
+
+async def test_the_nudge_happens_once_and_chat_is_still_allowed(make):
+    env = make(say("Ha, I focus best at night!"), say("Still just chatting."))
+    result = await env.assistant.handle("I need to focus on being funnier")
+    assert result.kind == "chat"
+    assert result.reply == "Still just chatting."
+    assert len(env.model.requests) == 2  # one nudge, no more
+
+
+async def test_no_nudge_when_a_tool_already_ran(make):
+    env = make(call("focus_today", {}), say("40 min!"))
+    await env.assistant.handle("how long have I studied today?")
+    assert len(env.model.requests) == 2  # the call, then the answer

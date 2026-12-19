@@ -7,6 +7,7 @@ overdue once that day is over.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
@@ -17,6 +18,32 @@ from herbie.sessions import Clock
 from herbie.timeparse import When
 
 MAX_TITLE = 200
+
+
+FILLER_WORDS = frozenset(
+    [
+        "the",
+        "a",
+        "an",
+        "my",
+        "that",
+        "this",
+        "task",
+        "tasks",
+        "todo",
+        "todos",
+        "to-do",
+        "reminder",
+        "reminders",
+        "timer",
+        "please",
+    ]
+)
+
+
+def _significant_words(text: str) -> list[str]:
+    """The words of a reference that identify something ("printer paper task" -> printer, paper)."""
+    return [w for w in re.findall(r"[\w'-]+", text.casefold()) if w not in FILLER_WORDS]
 
 
 class TaskError(Exception):
@@ -122,6 +149,12 @@ class TaskService:
         pool = self.list("all" if include_done else "open")
         exact = [t for t in pool if t.title.casefold() == needle]
         matches = exact or [t for t in pool if needle in t.title.casefold()]
+        if not matches and (words := _significant_words(needle)):
+            matches = [t for t in pool if all(w in t.title.casefold() for w in words)]
+        if not matches:
+            # Small models often pass the whole phrase ("finish the ODE sheet by Monday").
+            # A title that appears inside what they said is still an unambiguous reference.
+            matches = [t for t in pool if len(t.title) >= 4 and t.title.casefold() in needle]
         if not matches:
             raise TaskNotFound(f"I can't find a task matching '{text}'.")
         if len(matches) > 1:
