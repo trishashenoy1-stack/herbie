@@ -48,11 +48,25 @@ Herbie is a virtual desktop companion with two jobs:
     Herbie's bubble. The open session can't be edited or deleted.
 
 ## Assistant
-- Opened by clicking Herbie or a global hotkey (Cmd+Shift+H): a small chat/command box.
+- **Ollama only.** All language-model work runs locally through Ollama at
+  `http://127.0.0.1:11434`. No Anthropic API, no cloud LLM, no API keys anywhere. The
+  model is `HERBIE_MODEL` (default `qwen3:8b`: ~8B, supports tool calling, ~5 GB, runs
+  well on an M-series Mac; `ollama pull qwen3:8b`). One model serves both small talk and
+  the tool agent. If Ollama isn't running or the model isn't pulled, Herbie says so in
+  his bubble (with the fix) instead of failing.
+- Opened by clicking Herbie or the global hotkey Cmd+Shift+H: a small chat box beside
+  him. Replies show in his speech bubble; long ones expand into the panel's Chat tab.
+  The full panel (Focus / Stats / Tasks / Chat) is one click away from the chat box.
   Voice comes later.
-- `backend/assistant.py` — LLM agent loop with tool calling. Tools live in
-  `backend/tools/`, one file per group, each with a clear schema and docstring.
-  Fixed allow-list only — never arbitrary shell commands.
+- `backend/assistant.py` — agent loop with tool calling on the Ollama model. Tools live in
+  `backend/tools/` (package `herbie.tools`), one file per group, each with a short
+  description and a JSON schema. Fixed allow-list only: no shell access, no arbitrary
+  commands. Only fixed `osascript` / `open` / `shortcuts` calls with validated arguments.
+- Local models are unreliable with tools, so: tool descriptions are short; **every tool
+  call is validated** (known tool, argument names/types/ranges) before it runs; an invalid
+  call is never guessed at or retried. Herbie asks me to rephrase instead.
+- Conversation history is kept per day (SQLite, last 10 messages go to the model, older
+  days are not sent and are pruned after 7 days).
 - Tools:
   - `focus` — start/pause/resume/end sessions, "how long have I studied today?"
   - `spotify` — play/pause, next, previous, volume, what's playing (AppleScript via
@@ -60,17 +74,15 @@ Herbie is a virtual desktop companion with two jobs:
   - `tasks` — add / list / complete / delete to-dos with optional due dates (SQLite).
     Herbie floats over to remind me when something is due.
   - `timers` — timers and reminders ("remind me in 20 min to drink water").
-  - `system` — open an app, file, folder or URL; volume; Do Not Disturb; battery.
+  - `system` — open an app, file, folder or URL; volume; Do Not Disturb. (Battery later.)
   - `math` — arithmetic, unit conversion, symbolic math with SymPy.
 - Anything that deletes, moves, sends or overwrites needs my "yes" first (Yes/No
-  buttons in his speech bubble).
-- Small talk: a tiny local chatbot via Ollama (small model, ~1–4B params) handles casual
-  chat ("hi", "tell me a joke"). `backend/router.py` sends each message to small talk
-  (Ollama) or the tool agent: quick rules first, then a one-word CHAT/TASK label from the
-  Ollama model if unsure. Ollama runs at `http://127.0.0.1:11434`; if it's down, fall
-  back to the main LLM.
-- Main LLM provider is swappable behind one interface: Anthropic API (default,
-  small/fast model) or Ollama. Key from env var `ANTHROPIC_API_KEY`, never hard-coded.
+  buttons in his speech bubble). The agent never runs those directly: it stages the call,
+  `/chat` answers with a confirmation, and `/chat/confirm` runs or drops it.
+- `backend/router.py` sends each message to plain small talk (no tools, Herbie's
+  personality) or to the tool agent: quick rules first, then a one-word CHAT/TASK label
+  from the same Ollama model if the rules can't tell (an unclear label means TASK: the
+  agent can chat too).
 
 ## Architecture (keep these pieces separate)
 - `backend/` — Python 3.12, FastAPI on `127.0.0.1:8765` (never bind to 0.0.0.0).
@@ -135,6 +147,6 @@ Eager, upbeat lab-assistant robot. Short sentences, light humor, never guilt-tri
 ## Conventions
 - Python: type hints, `ruff`, `pytest`, `uv` for deps.
 - Tests for logic: session time math (pauses, Pomodoro, crash recovery, sessions
-  crossing midnight), streaks, router, tool calls (mocked LLM).
+  crossing midnight), streaks, router, tool calls (mocked LLM; tests never need Ollama).
 - Small commits per feature. Update this file when the architecture changes.
 - Ask me before adding heavy dependencies.
