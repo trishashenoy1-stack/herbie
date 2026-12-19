@@ -12,16 +12,27 @@ import contextlib
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import tzinfo
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Query, Request, Response, WebSocket
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from herbie import db
 from herbie.events import Hub, Watcher
-from herbie.sessions import Clock, Mode, Session, SessionError, SessionService, snapshot, utc_now
+from herbie.sessions import (
+    Clock,
+    Mode,
+    Session,
+    SessionError,
+    SessionNotFound,
+    SessionService,
+    snapshot,
+    utc_now,
+)
+from herbie.stats import StatsService
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -43,11 +54,24 @@ class RecoverRequest(BaseModel):
     action: Literal["resume", "close"]
 
 
+class EditRequest(BaseModel):
+    """Only the fields given change. Times need a timezone (ISO 8601 with offset)."""
+
+    subject: str | None = Field(default=None, max_length=200)
+    started_at: AwareDatetime | None = None
+    ended_at: AwareDatetime | None = None
+
+
+class SettingsRequest(BaseModel):
+    daily_goal_minutes: int
+
+
 def create_app(
     db_path: str | Path | None = None,
     clock: Clock = utc_now,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
     tick_seconds: float = TICK_SECONDS,
+    tz: tzinfo | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -56,7 +80,9 @@ def create_app(
         service = SessionService(conn, clock)
         app.state.service = service
         app.state.recovered = service.startup_recovery()
-        hub = Hub(Watcher(service))
+        stats = StatsService(service, tz)
+        app.state.stats = stats
+        hub = Hub(Watcher(service, stats))
         app.state.hub = hub
 
         async def loop() -> None:
@@ -101,7 +127,8 @@ def create_app(
 
     @app.exception_handler(SessionError)
     async def _session_error(_: Request, exc: SessionError) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
+        status = 404 if isinstance(exc, SessionNotFound) else 409
+        return JSONResponse(status_code=status, content={"detail": str(exc)})
 
     @app.exception_handler(ValueError)
     async def _value_error(_: Request, exc: ValueError) -> JSONResponse:
@@ -170,6 +197,63 @@ def create_app(
     @app.get("/subjects/recent")
     def recent_subjects(request: Request, limit: int = Query(5, ge=1, le=20)) -> dict[str, Any]:
         return {"subjects": svc(request).recent_subjects(limit)}
+
+    # -- stats -----------------------------------------------------------------
+
+    def stats_of(request: Request) -> StatsService:
+        return request.app.state.stats
+
+    @app.get("/stats/summary")
+    def stats_summary(
+        request: Request, subject_days: int | None = Query(None, ge=1, le=3650)
+    ) -> dict[str, Any]:
+        """Today, last 7 days, per-subject totals (last N days or all time), streaks."""
+        return stats_of(request).summary(subject_days)
+
+    @app.get("/stats/history")
+    def stats_history(
+        request: Request,
+        limit: int = Query(20, ge=1, le=100),
+        offset: int = Query(0, ge=0),
+    ) -> dict[str, Any]:
+        """Finished sessions, newest first."""
+        service = svc(request)
+        sessions, total = service.history(limit, offset)
+        now = service.clock()
+        next_offset = offset + len(sessions)
+        return {
+            "items": [snapshot(s, now) for s in sessions],
+            "total": total,
+            "next_offset": next_offset if next_offset < total else None,
+        }
+
+    @app.patch("/sessions/{session_id}")
+    async def edit_session(session_id: int, body: EditRequest, request: Request) -> dict[str, Any]:
+        service = svc(request)
+        session = service.edit(
+            session_id,
+            subject=body.subject,
+            started_at=body.started_at,
+            ended_at=body.ended_at,
+        )
+        await request.app.state.hub.stats_changed()
+        return view(service, session)
+
+    @app.delete("/sessions/{session_id}")
+    async def delete_session(session_id: int, request: Request) -> dict[str, Any]:
+        svc(request).delete(session_id)
+        await request.app.state.hub.stats_changed()
+        return {"deleted": session_id}
+
+    @app.get("/settings")
+    def get_settings(request: Request) -> dict[str, Any]:
+        return stats_of(request).settings()
+
+    @app.put("/settings")
+    async def put_settings(body: SettingsRequest, request: Request) -> dict[str, Any]:
+        result = stats_of(request).update_settings(body.daily_goal_minutes)
+        await request.app.state.hub.stats_changed()
+        return result
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:

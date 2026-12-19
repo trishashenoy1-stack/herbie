@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -50,6 +50,14 @@ CREATE INDEX IF NOT EXISTS pauses_by_session ON pauses (session_id);
 -- At most one open pause per session.
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_pause
     ON pauses (session_id) WHERE ended_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS sessions_by_start ON sessions (started_at);
+
+-- v2: user settings as key/value (e.g. daily_goal_minutes).
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 

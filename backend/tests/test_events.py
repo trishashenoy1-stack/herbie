@@ -134,11 +134,14 @@ def app(db_path, clock):
 class TestWebSocket:
     def test_hello_then_events_from_rest_calls(self, app, clock):
         with TestClient(app) as client, client.websocket_connect("/ws") as ws:
-            assert ws.receive_json() == {
-                "type": "hello",
-                "session": None,
-                "recent_subjects": [],
-            }
+            hello = ws.receive_json()
+            assert (hello["type"], hello["session"], hello["recent_subjects"]) == (
+                "hello",
+                None,
+                [],
+            )
+            assert hello["today"]["seconds"] == 0
+            assert hello["today"]["goal_minutes"] == 30
             client.post("/session/start", json={"subject": "ODE", "mode": "pomodoro"})
             ev = ws.receive_json()
             assert ev["type"] == "session_started"

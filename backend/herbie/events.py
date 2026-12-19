@@ -7,12 +7,18 @@ finishing, a Pomodoro switching phase).
 
 Event types (all JSON objects with a ``type``):
 
-* ``hello``           sent once on connect: ``session`` (or null), ``recent_subjects``
-* ``tick``            every second while a session is open: ``session``
+* ``hello``           sent once on connect: ``session`` (or null), ``recent_subjects``,
+                      ``today``
+* ``tick``            every second while a session is open: ``session``, ``today``
+                      (``today`` = {date, seconds, goal_minutes, goal_met}, live)
 * ``session_started`` ``session``
 * ``status``          running <-> paused, interrupted -> running: ``session``, ``previous``
 * ``pomodoro_phase``  focus <-> break: ``session``, ``phase``, ``cycle``
 * ``session_ended``   ``session`` (its ``status`` says ended/completed/closed_after_crash)
+* ``goal_reached``    today's focused time just reached the daily goal: ``today``,
+                      ``streak``, ``best``, ``new_best``. Once per day, and only from
+                      focusing: edits, deletes and goal changes re-baseline silently.
+* ``stats_changed``   a past session was edited/deleted or settings changed: refetch
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ from typing import Any
 from fastapi import WebSocket
 
 from herbie.sessions import Mode, Session, SessionService, pomodoro_state, snapshot, status_of
+from herbie.stats import StatsService
 
 Event = dict[str, Any]
 
@@ -39,9 +46,12 @@ class _Seen:
 
 
 class Watcher:
-    def __init__(self, service: SessionService) -> None:
+    def __init__(self, service: SessionService, stats: StatsService | None = None) -> None:
         self.service = service
+        self.stats = stats or StatsService(service)
         self._seen: _Seen | None = None
+        self._goal_day: str | None = None
+        self._goal_met = False
         self.prime()
 
     def _observe(self, session: Session | None) -> _Seen | None:
@@ -60,6 +70,22 @@ class Watcher:
     def prime(self) -> None:
         """Take the current state as already announced (startup, nothing to replay)."""
         self._seen = self._observe(self.service.current(touch=False))
+        self.prime_goal()
+
+    def prime_goal(self, today: dict[str, Any] | None = None) -> None:
+        """Re-baseline the daily goal without announcing (after edits or settings)."""
+        today = today or self.stats.today_status()
+        self._goal_day, self._goal_met = today["date"], today["goal_met"]
+
+    def _goal_events(self, today: dict[str, Any]) -> list[Event]:
+        if today["date"] != self._goal_day:  # new day: start fresh, nothing to announce
+            self.prime_goal(today)
+            return []
+        reached = today["goal_met"] and not self._goal_met
+        self._goal_met = today["goal_met"]
+        if not reached:
+            return []
+        return [{"type": "goal_reached", "today": today, **self.stats.goal_milestone()}]
 
     def hello(self) -> Event:
         session = self.service.current(touch=False)
@@ -67,6 +93,7 @@ class Watcher:
             "type": "hello",
             "session": self._snap(session) if session else None,
             "recent_subjects": self.service.recent_subjects(),
+            "today": self.stats.today_status(),
         }
 
     def check(self, tick: bool = False) -> list[Event]:
@@ -98,8 +125,11 @@ class Watcher:
                             "cycle": now_seen.cycle,
                         }
                     )
-            if tick:
-                events.append({"type": "tick", "session": snap})
+        today = self.stats.today_status() if (session is not None or before) else None
+        if session is not None and now_seen is not None and tick:
+            events.append({"type": "tick", "session": snap, "today": today})
+        if today is not None:
+            events.extend(self._goal_events(today))
         return events
 
 
@@ -121,6 +151,11 @@ class Hub:
 
     async def refresh(self, tick: bool = False) -> None:
         await self.broadcast(self.watcher.check(tick=tick))
+
+    async def stats_changed(self) -> None:
+        """A past session or a setting changed: re-baseline the goal, tell clients."""
+        self.watcher.prime_goal()
+        await self.broadcast([{"type": "stats_changed"}])
 
     async def serve(self, ws: WebSocket) -> None:
         await ws.accept()

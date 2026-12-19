@@ -287,6 +287,13 @@ class InvalidState(SessionError):
     pass
 
 
+class SessionNotFound(SessionError):
+    """HTTP 404."""
+
+    def __init__(self, session_id: int) -> None:
+        super().__init__(f"No session with id {session_id}.")
+
+
 def validate_start(
     subject: str | None,
     mode: Mode | str,
@@ -452,6 +459,108 @@ class SessionService:
                 (DEFAULT_SUBJECT, limit),
             ).fetchall()
             return [r["subject"] for r in rows]
+
+    # -- reading many / editing the past ------------------------------------
+
+    def sessions_overlapping(self, start: datetime, end: datetime) -> list[Session]:
+        """Sessions (open ones included) with any wall time in [start, end)."""
+        with self._lock, self.conn:
+            self._settle(self._now())
+            rows = self.conn.execute(
+                """SELECT * FROM sessions WHERE started_at < ?
+                   AND (ended_at IS NULL OR ended_at > ?) ORDER BY started_at""",
+                (to_db(end), to_db(start)),
+            ).fetchall()
+            return [self._load(r) for r in rows]
+
+    def all_sessions(self) -> list[Session]:
+        with self._lock, self.conn:
+            self._settle(self._now())
+            rows = self.conn.execute("SELECT * FROM sessions ORDER BY started_at").fetchall()
+            return [self._load(r) for r in rows]
+
+    def history(self, limit: int, offset: int = 0) -> tuple[list[Session], int]:
+        """Ended sessions, newest first, plus the total count (for pagination)."""
+        with self._lock, self.conn:
+            self._settle(self._now())
+            total = self.conn.execute(
+                "SELECT COUNT(*) FROM sessions WHERE ended_at IS NOT NULL"
+            ).fetchone()[0]
+            rows = self.conn.execute(
+                """SELECT * FROM sessions WHERE ended_at IS NOT NULL
+                   ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?""",
+                (limit, offset),
+            ).fetchall()
+            return [self._load(r) for r in rows], total
+
+    def edit(
+        self,
+        session_id: int,
+        *,
+        subject: str | None = None,
+        started_at: datetime | None = None,
+        ended_at: datetime | None = None,
+    ) -> Session:
+        """Correct a finished session's subject and/or times.
+
+        Pauses are kept, clipped to the new times. Sessions may not overlap: that would
+        count the same minutes twice.
+        """
+        with self._lock, self.conn:
+            now = self._now()
+            self._settle(now)
+            session = self.get(session_id)
+            if session is None:
+                raise SessionNotFound(session_id)
+            if session.ended_at is None:
+                raise InvalidState("Can't edit a session that's still going. End it first.")
+            for value in (started_at, ended_at):
+                if value is not None and value.tzinfo is None:
+                    raise ValueError("Times need a timezone.")
+            start = started_at or session.started_at
+            end = ended_at or session.ended_at
+            if start >= end:
+                raise ValueError("The end has to be after the start.")
+            if end > now:
+                raise ValueError("A session can't end in the future.")
+            clash = self.conn.execute(
+                """SELECT 1 FROM sessions WHERE id != ? AND started_at < ?
+                   AND COALESCE(ended_at, ?) > ? LIMIT 1""",
+                (session_id, to_db(end), to_db(now), to_db(start)),
+            ).fetchone()
+            if clash:
+                raise ValueError("Those times overlap another session.")
+
+            new_subject = session.subject
+            if subject is not None:
+                new_subject = subject.strip() or DEFAULT_SUBJECT
+                if len(new_subject) > 200:
+                    raise ValueError("Subject is too long (200 characters max).")
+            self.conn.execute(
+                "DELETE FROM pauses WHERE session_id = ? AND (ended_at <= ? OR started_at >= ?)",
+                (session_id, to_db(start), to_db(end)),
+            )
+            self.conn.execute(
+                """UPDATE pauses SET started_at = MAX(started_at, ?), ended_at = MIN(ended_at, ?)
+                   WHERE session_id = ?""",
+                (to_db(start), to_db(end), session_id),
+            )
+            self.conn.execute(
+                "UPDATE sessions SET subject = ?, started_at = ?, ended_at = ? WHERE id = ?",
+                (new_subject, to_db(start), to_db(end), session_id),
+            )
+            return self._get(session_id)
+
+    def delete(self, session_id: int) -> None:
+        """Delete a finished session and its pauses. Confirmation is the app's job."""
+        with self._lock, self.conn:
+            self._settle(self._now())
+            session = self.get(session_id)
+            if session is None:
+                raise SessionNotFound(session_id)
+            if session.ended_at is None:
+                raise InvalidState("Can't delete a session that's still going. End it first.")
+            self.conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
     def last(self) -> Session | None:
         """The most recently ended session (for the end-of-session summary)."""
