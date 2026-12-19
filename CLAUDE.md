@@ -1,5 +1,11 @@
 # Herbie — focus companion + laptop assistant
 
+**Naming:** he is shown to me as **H.E.R.B.I.E.** (bubbles, panel title, notifications,
+screen-reader labels, the way he refers to himself: the persona prompt tells the model to
+write it that way). Everything else stays "herbie": code identifiers, the package, the
+`herbie` CLI command, `~/.herbie`, env vars, the "hey herbie" wake word and this file's
+prose. The router treats "herbie" and "H.E.R.B.I.E." alike as a name in greetings.
+
 Herbie is a virtual desktop companion with two jobs:
 1. **Focus mode:** I start a focus session, Herbie keeps time, and he tracks how long
    I've actually studied — per day, per subject, with streaks.
@@ -144,6 +150,28 @@ Herbie is a virtual desktop companion with two jobs:
     allow-list; `{id}` and query params must be integers, except `status`, which must be
     open|done|all; chat routes get a 120 s timeout, the rest 5 s) · `src/skins.js` (skin
     loader/validator) · `src/float.js` (where Herbie floats to).
+  - **Roaming** (`src/roam.js` pure geometry/target picking/paths, `src/roamer.js` the
+    `Roamer` state machine with injected clock/rng/adapter, both unit-tested). When nothing
+    is going on he flies to a random spot on the current screen every 20–60 s (eased glide,
+    tilt toward travel, speed trail; sometimes a loop or a zip), then hovers. Only the main
+    process moves the window (~60 fps timer that exists only while flying; no timer when
+    parked). Rules: roam only if enabled and the renderer says it's allowed (`roamAllowed`
+    in `view.js`: no session, panel, chat box, bubble, thinking or celebration); otherwise
+    he flies straight home (≤ 0.9 s). Home = where I last dragged him; roaming never moves
+    it. A session start, opening the chat/panel, or a reminder sends him home first.
+    Stays inside the work area (menu bar and Dock excluded). If the cursor comes within
+    80 px of him he drifts away, but only if the cursor is moving slowly (< 250 px/s), so
+    a mouse heading for a click can still reach him. Clicking mid-flight stops him
+    (`roam-stop`) and opens the chat, and he flies home as it opens.
+    macOS keeps a window's top edge inside the work area, so while roaming the window
+    shrinks to a compact strip that keeps his screen position and grows back to full
+    size at home. Click-through while he moves: main checks the real cursor each frame
+    and tells the renderer (`over`) whether to be clickable.
+    Settings (panel footer: Roaming switch, speed chill/normal/zoomy) persist in
+    `<userData>/roam.json`; the home position in `window.json`. macOS Reduce motion only
+    sets the first-launch default to off (a saved choice wins) and hides the trail.
+    Dev aids: `HERBIE_ROAM_FAST=1` (a trip every 2–4 s), `HERBIE_ROAM_LOG=1` (prints
+    positions), `HERBIE_CAPTURE_AFTER_MS` (delay before the screenshot).
   - Clicking Herbie (or the hotkey) opens the chat box above him (no placeholder text; ☰
     opens the full panel; it closes itself after 30 s idle; Esc closes it first, then the
     panel). `renderer/chat.js` is the box and Chat tab, `tasks.js` the Tasks tab (tick

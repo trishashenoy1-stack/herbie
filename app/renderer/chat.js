@@ -24,8 +24,18 @@ const IDLE_CLOSE_MS = 30_000;
  * @param {(tab: string) => void} deps.openTab      open the panel on a tab
  * @param {() => void} deps.focusWindow             take keyboard focus
  * @param {() => void} deps.openPanel               the box's menu button
+ * @param {() => void} [deps.onToggle]              the box opened or closed
  */
-export function createChat({ call, say, hush, setThinking, openTab, focusWindow, openPanel }) {
+export function createChat({
+  call,
+  say,
+  hush,
+  setThinking,
+  openTab,
+  focusWindow,
+  openPanel,
+  onToggle = () => {},
+}) {
   const el = {
     box: $('chat-box'),
     input: $('chat-input'),
@@ -47,6 +57,7 @@ export function createChat({ call, say, hush, setThinking, openTab, focusWindow,
     el.input.focus();
     refreshStatus();
     touch();
+    onToggle();
   }
 
   /** The panel's Chat tab has its own input, so the small box can go (unless mid-sentence). */
@@ -59,6 +70,7 @@ export function createChat({ call, say, hush, setThinking, openTab, focusWindow,
     clearTimeout(state.idle);
     el.box.classList.add('hidden');
     el.input.blur();
+    onToggle();
   }
 
   /** Close the box after a quiet spell, unless there's something half-typed or pending. */
@@ -178,7 +190,7 @@ export function createChat({ call, say, hush, setThinking, openTab, focusWindow,
       h(
         'li',
         { class: `msg ${m.role === 'user' ? 'me' : 'herbie'}${m.kind === 'error' ? ' err' : ''}` },
-        h('span', { class: 'sr-only', text: m.role === 'user' ? 'You: ' : 'Herbie: ' }),
+        h('span', { class: 'sr-only', text: m.role === 'user' ? 'You: ' : 'H.E.R.B.I.E.: ' }),
         m.content,
       ),
     );
