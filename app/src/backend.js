@@ -3,7 +3,8 @@
 
 export const BASE_URL = process.env.HERBIE_URL ?? 'http://127.0.0.1:8765';
 
-// The only backend calls the renderer may make.
+// The only backend calls the renderer may make: [method, path, allowed query params].
+// `{id}` in a path is filled from params.id. Params must be non-negative integers.
 export const ROUTES = Object.freeze({
   current: ['GET', '/session/current'],
   recent: ['GET', '/subjects/recent'],
@@ -12,11 +13,37 @@ export const ROUTES = Object.freeze({
   resume: ['POST', '/session/resume'],
   end: ['POST', '/session/end'],
   recover: ['POST', '/session/recovery'],
+  statsSummary: ['GET', '/stats/summary', ['subject_days']],
+  history: ['GET', '/stats/history', ['limit', 'offset']],
+  editSession: ['PATCH', '/sessions/{id}'],
+  deleteSession: ['DELETE', '/sessions/{id}'],
+  settings: ['GET', '/settings'],
+  saveSettings: ['PUT', '/settings'],
 });
 
 export function routeFor(name) {
   if (!Object.hasOwn(ROUTES, name)) throw new Error(`Unknown backend route: ${name}`);
   return ROUTES[name];
+}
+
+function intParam(value, what) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Bad ${what}: ${value}`);
+  return String(value);
+}
+
+/** Method and URL path (with query) for a named route. Throws on anything off-list. */
+export function buildRequest(name, params = {}) {
+  const [method, template, allowed = []] = routeFor(name);
+  let path = template;
+  if (template.includes('{id}')) path = template.replace('{id}', intParam(params.id, 'id'));
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'id' && template.includes('{id}')) continue;
+    if (!allowed.includes(key)) throw new Error(`Route ${name} takes no parameter ${key}`);
+    if (value !== undefined && value !== null) query.set(key, intParam(value, key));
+  }
+  const qs = query.toString();
+  return { method, path: qs ? `${path}?${qs}` : path };
 }
 
 export function wsUrl(baseUrl) {
@@ -40,13 +67,14 @@ export class BackendClient {
   }
 
   /** Call a named route. Resolves to { ok, status, data } or { ok: false, error }. */
-  async call(name, body) {
-    const [method, path] = routeFor(name);
+  async call(name, body, params) {
+    const { method, path } = buildRequest(name, params ?? {});
+    const hasBody = body !== undefined && body !== null; // IPC may turn undefined into null
     try {
       const res = await this.fetchImpl(this.baseUrl + path, {
         method,
-        headers: body === undefined ? {} : { 'content-type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: hasBody ? { 'content-type': 'application/json' } : {},
+        body: hasBody ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       const data = await res.json().catch(() => ({}));

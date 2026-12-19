@@ -16,61 +16,140 @@
         <div id="bubble-actions" class="actions"></div>
       </div>
 
-      <section id="panel" class="panel hidden" data-interactive aria-label="Focus session">
-        <form id="start-form" autocomplete="off">
-          <label for="subject" class="title"
-            >What are we working on? <small>(optional)</small></label
+      <section id="panel" class="panel hidden" data-interactive aria-label="Herbie">
+        <div class="tabs" role="tablist" aria-label="Panel">
+          <button
+            type="button"
+            role="tab"
+            id="tab-focus"
+            data-tab="focus"
+            aria-controls="focus-tab"
           >
-          <input id="subject" maxlength="200" />
-          <div id="recent" class="chips" aria-label="Recent subjects"></div>
+            Focus
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-stats"
+            data-tab="stats"
+            aria-controls="stats-tab"
+          >
+            Stats
+          </button>
+        </div>
 
-          <div class="modes" role="radiogroup" aria-label="Mode">
-            <button type="button" role="radio" data-mode="countdown">Countdown</button>
-            <button type="button" role="radio" data-mode="pomodoro">Pomodoro</button>
-            <button type="button" role="radio" data-mode="stopwatch">Stopwatch</button>
-          </div>
+        <div id="focus-tab" role="tabpanel" aria-labelledby="tab-focus">
+          <form id="start-form" autocomplete="off">
+            <label for="subject" class="title"
+              >What are we working on? <small>(optional)</small></label
+            >
+            <input id="subject" maxlength="200" />
+            <div id="recent" class="chips" aria-label="Recent subjects"></div>
 
-          <div class="minutes" data-for="countdown">
-            <input id="minutes" type="number" min="1" max="1440" value="50" aria-label="Minutes" />
-            <span>minutes</span>
-          </div>
-          <div class="minutes" data-for="pomodoro">
-            <input
-              id="focus"
-              type="number"
-              min="1"
-              max="1440"
-              value="25"
-              aria-label="Focus minutes"
-            />
-            <span>focus /</span>
-            <input
-              id="break"
-              type="number"
-              min="1"
-              max="1440"
-              value="5"
-              aria-label="Break minutes"
-            />
-            <span>break</span>
-          </div>
-          <p class="minutes hint" data-for="stopwatch">Open-ended. End it whenever you like.</p>
+            <div class="modes" role="radiogroup" aria-label="Mode">
+              <button type="button" role="radio" data-mode="countdown">Countdown</button>
+              <button type="button" role="radio" data-mode="pomodoro">Pomodoro</button>
+              <button type="button" role="radio" data-mode="stopwatch">Stopwatch</button>
+            </div>
 
-          <p id="form-error" class="error" role="alert"></p>
-          <button type="submit" class="primary" id="start-btn">Start</button>
-        </form>
+            <div class="minutes" data-for="countdown">
+              <input
+                id="minutes"
+                type="number"
+                min="1"
+                max="1440"
+                value="50"
+                aria-label="Minutes"
+              />
+              <span>minutes</span>
+            </div>
+            <div class="minutes" data-for="pomodoro">
+              <input
+                id="focus"
+                type="number"
+                min="1"
+                max="1440"
+                value="25"
+                aria-label="Focus minutes"
+              />
+              <span>focus /</span>
+              <input
+                id="break"
+                type="number"
+                min="1"
+                max="1440"
+                value="5"
+                aria-label="Break minutes"
+              />
+              <span>break</span>
+            </div>
+            <p class="minutes hint" data-for="stopwatch">Open-ended. End it whenever you like.</p>
 
-        <div id="session-view" class="hidden">
-          <p id="sv-meta" class="title"></p>
-          <p id="sv-clock" class="clock"></p>
-          <div id="sv-controls" class="actions">
-            <button type="button" id="pause-btn">Take a break</button>
-            <button type="button" id="end-btn" class="danger">End</button>
+            <p id="form-error" class="error" role="alert"></p>
+            <button type="submit" class="primary" id="start-btn">Start</button>
+          </form>
+
+          <div id="session-view" class="hidden">
+            <p id="sv-meta" class="title"></p>
+            <p id="sv-clock" class="clock"></p>
+            <div id="sv-controls" class="actions">
+              <button type="button" id="pause-btn">Take a break</button>
+              <button type="button" id="end-btn" class="danger">End</button>
+            </div>
+            <div id="sv-recover" class="actions hidden">
+              <button type="button" class="primary" data-recover="resume">Resume</button>
+              <button type="button" data-recover="close">Close it</button>
+            </div>
           </div>
-          <div id="sv-recover" class="actions hidden">
-            <button type="button" class="primary" data-recover="resume">Resume</button>
-            <button type="button" data-recover="close">Close it</button>
-          </div>
+        </div>
+
+        <div id="stats-tab" class="stats hidden" role="tabpanel" aria-labelledby="tab-stats">
+          <section class="st-today">
+            <p class="eyebrow">Today</p>
+            <p id="st-today" class="big">0 m</p>
+            <div class="goalbar" aria-hidden="true"><div id="st-goal-fill"></div></div>
+            <p id="st-goal-text" class="muted"></p>
+          </section>
+
+          <section class="st-facts">
+            <div><span class="eyebrow">Streak</span><strong id="st-streak">0 days</strong></div>
+            <div><span class="eyebrow">Best</span><strong id="st-best">0 days</strong></div>
+            <label class="goal-edit">
+              <span class="eyebrow">Daily goal</span>
+              <span><input id="st-goal" type="number" min="1" max="1440" value="30" /> min</span>
+            </label>
+          </section>
+
+          <section>
+            <h3>Last 7 days</h3>
+            <div id="st-week" class="week">
+              <div class="plot" role="list" aria-label="Focused minutes, last 7 days">
+                <div class="goal-line" aria-hidden="true"><span class="goal-label"></span></div>
+              </div>
+              <div id="st-tip" class="tip hidden" role="tooltip"></div>
+            </div>
+            <table id="st-week-table" class="sr-only" aria-label="Focused minutes per day"></table>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h3>By subject</h3>
+              <div id="st-subject-range" class="seg" role="radiogroup" aria-label="Range">
+                <button type="button" role="radio" data-days="7">7 days</button>
+                <button type="button" role="radio" data-days="all">All time</button>
+              </div>
+            </div>
+            <ul id="st-subjects" class="subjects"></ul>
+          </section>
+
+          <section>
+            <h3>History</h3>
+            <p id="st-history-empty" class="muted hidden">No finished sessions yet.</p>
+            <ul id="st-history" class="history"></ul>
+            <button type="button" id="st-more" class="more hidden">Show more</button>
+          </section>
+
+          <p id="st-error" class="error" role="alert"></p>
         </div>
       </section>
 

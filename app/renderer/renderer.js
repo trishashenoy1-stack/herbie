@@ -10,6 +10,8 @@ import {
   ringFor,
   startRequest,
 } from './view.js';
+import { createStats } from './stats.js';
+import { statLines } from './stats-view.js';
 
 const api = window.herbie;
 const $ = (id) => document.getElementById(id);
@@ -39,6 +41,7 @@ const el = {
   svControls: $('sv-controls'),
   svRecover: $('sv-recover'),
   pauseBtn: $('pause-btn'),
+  focusTab: $('focus-tab'),
 };
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 32;
@@ -49,12 +52,15 @@ const state = {
   recent: [],
   connected: false,
   panelOpen: false,
+  tab: 'focus', // 'focus' | 'stats'
   mode: 'countdown',
   bubble: null, // { text, actions: [{label, primary, run}], kind, until }
   talkUntil: 0,
   celebrateUntil: 0,
   busy: false,
 };
+
+const stats = createStats({ call: (...args) => api.api(...args), say, hush });
 
 let bubbleTimer = null;
 let moodTimer = null;
@@ -109,6 +115,7 @@ function renderBubble() {
       button.type = 'button';
       button.textContent = action.label;
       if (action.primary) button.classList.add('primary');
+      if (action.danger) button.classList.add('danger');
       button.addEventListener('click', (e) => {
         e.stopPropagation();
         action.run();
@@ -120,7 +127,19 @@ function renderBubble() {
 
 function renderPanel() {
   el.panel.classList.toggle('hidden', !state.panelOpen);
-  if (!state.panelOpen) return;
+  if (!state.panelOpen) {
+    stats.hide();
+    return;
+  }
+  for (const tab of document.querySelectorAll('.tabs button')) {
+    tab.setAttribute('aria-selected', String(tab.dataset.tab === state.tab));
+  }
+  el.focusTab.classList.toggle('hidden', state.tab !== 'focus');
+  if (state.tab === 'stats') {
+    stats.show();
+    return;
+  }
+  stats.hide();
   const s = state.session;
   el.form.classList.toggle('hidden', Boolean(s));
   el.sessionView.classList.toggle('hidden', !s);
@@ -228,6 +247,7 @@ function onEvent(event) {
 
     case 'tick':
       state.session = event.session;
+      if (event.today) stats.live(event.today);
       break;
 
     case 'session_started':
@@ -251,12 +271,31 @@ function onEvent(event) {
 
     case 'session_ended':
       state.session = null;
-      state.panelOpen = false;
+      if (state.tab !== 'stats') state.panelOpen = false; // let the celebration show
       hush('recovery');
       celebrate();
       say(lines.summary(event.session), { kind: 'summary', ms: 9000 });
       refreshRecent();
+      stats.changed();
       break;
+
+    case 'goal_reached': {
+      // One line. If the end-of-session summary is up, add it there instead of
+      // replacing it (a session often ends right as the goal is reached).
+      const line = statLines.goal(event);
+      celebrate();
+      if (state.bubble?.kind === 'summary') {
+        say(`${state.bubble.text} ${line}`, { kind: 'summary', ms: 9000 });
+      } else {
+        say(line, { kind: 'goal', ms: 6000 });
+      }
+      stats.changed();
+      break;
+    }
+
+    case 'stats_changed':
+      stats.changed();
+      return;
 
     default:
       return;
@@ -320,11 +359,18 @@ el.bubble.addEventListener('click', () => {
   if (!state.bubble?.actions?.length && state.bubble?.kind !== 'offline') hush();
 });
 
+for (const tab of document.querySelectorAll('.tabs button')) {
+  tab.addEventListener('click', () => {
+    state.tab = tab.dataset.tab;
+    render();
+  });
+}
+
 function togglePanel(open = !state.panelOpen) {
   state.panelOpen = open;
   el.formError.textContent = '';
   render();
-  if (open && !state.session) {
+  if (open && !state.session && state.tab === 'focus') {
     setTimeout(() => el.subject.focus(), 0);
     refreshRecent();
   }

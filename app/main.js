@@ -10,8 +10,8 @@ import { loadSkin, skinDir } from './src/skins.js';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SKIN_NAME = process.env.HERBIE_SKIN ?? 'robot';
-const WIN_WIDTH = 360;
-const WIN_HEIGHT = 560;
+const WIN_WIDTH = 380;
+const WIN_HEIGHT = 720; // tall enough for the Stats tab; the empty part is click-through
 const MARGIN = 16;
 
 let win = null;
@@ -128,7 +128,7 @@ function send(channel, payload) {
 function registerIpc() {
   ipcMain.handle('skin', () => loadSkin(skinDir(path.join(APP_DIR, 'skins'), SKIN_NAME)));
 
-  ipcMain.handle('api', (_e, name, body) => backend.call(name, body));
+  ipcMain.handle('api', (_e, name, body, params) => backend.call(name, body, params));
 
   ipcMain.on('ready', () => {
     // (Re)connect once the page is listening, so it always gets a fresh hello.

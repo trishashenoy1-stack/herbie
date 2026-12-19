@@ -98,3 +98,28 @@ test('event stream: connection events, messages, reconnect', async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(FakeSocket.all.length, 2, 'no reconnect after stop');
 });
+
+test('buildRequest fills ids and query params from the allow-list only', async () => {
+  const { buildRequest } = await import('../src/backend.js');
+  assert.deepEqual(buildRequest('deleteSession', { id: 7 }), {
+    method: 'DELETE',
+    path: '/sessions/7',
+  });
+  assert.deepEqual(buildRequest('history', { limit: 10, offset: 20 }), {
+    method: 'GET',
+    path: '/stats/history?limit=10&offset=20',
+  });
+  assert.equal(buildRequest('statsSummary', {}).path, '/stats/summary');
+  assert.throws(() => buildRequest('deleteSession', {}), /Bad id/);
+  assert.throws(() => buildRequest('deleteSession', { id: '7/../../x' }), /Bad id/);
+  assert.throws(() => buildRequest('deleteSession', { id: -1 }), /Bad id/);
+  assert.throws(() => buildRequest('history', { limit: 'all' }), /Bad limit/);
+  assert.throws(() => buildRequest('history', { evil: 1 }), /no parameter evil/);
+  assert.throws(() => buildRequest('pause', { id: 1 }), /no parameter id/);
+});
+
+test('null body is no body (IPC can turn undefined into null)', async () => {
+  const f = fakeFetch(200, {});
+  await new BackendClient({ fetchImpl: f.impl }).call('statsSummary', null, {});
+  assert.equal(f.calls[0].init.body, undefined);
+});

@@ -34,6 +34,18 @@ Herbie is a virtual desktop companion with two jobs:
 - Stats: today's total, per-subject totals, last 7 days, current and best streak
   (a day counts if focused time ≥ a configurable minimum, default 30 min), full history.
   I can edit or delete a past session (delete needs confirmation).
+  - The minimum is the **daily goal** (`settings.daily_goal_minutes`, editable in the
+    Stats tab). Days are local calendar days; a session crossing midnight counts on both.
+  - Current streak ends today if today already meets the goal, else yesterday: an
+    unfinished today never breaks it. Best = longest run ever, at the current goal.
+  - Herbie says one line (with a celebration) when today first reaches the goal, and a
+    "new record" line instead when that also makes a new best streak of 2+ days. Goal
+    changes, edits and deletes never trigger it.
+  - Per-subject totals count finished sessions only, so the running session's subject
+    never shows in the panel. Today's total and the 7-day chart include it, live.
+  - Edits: subject and start/end times of finished sessions; no overlaps, nothing in the
+    future; pauses are clipped to the new times. Delete is confirmed with Yes/No in
+    Herbie's bubble. The open session can't be edited or deleted.
 
 ## Assistant
 - Opened by clicking Herbie or a global hotkey (Cmd+Shift+H): a small chat/command box.
@@ -66,7 +78,10 @@ Herbie is a virtual desktop companion with two jobs:
   `backend/herbie/<name>.py`), tests in `backend/tests/`.
   - `sessions.py` — focus session logic and time math. All time math derives from
     `focused_intervals()`; pure functions take `now`, the service takes an injectable clock.
-  - `stats.py` — totals, per-subject, streaks, history queries.
+  - `stats.py` — totals, per-subject, streaks (pure `streaks()`), daily goal setting,
+    local timezone (`local_tz()`, DST-aware). Endpoints: `GET /stats/summary`,
+    `GET /stats/history?limit&offset`, `PATCH`/`DELETE /sessions/{id}`,
+    `GET`/`PUT /settings`. Schema v2 adds the `settings` table.
   - `db.py` — SQLite at `~/.herbie/herbie.db` (override with `HERBIE_DB`); timestamps
     stored as UTC ISO strings. A lock file next to the DB keeps it to one backend at a time.
   - `api.py` — FastAPI app (`create_app()`), `cli.py` — `herbie` CLI that talks to it.
@@ -74,7 +89,9 @@ Herbie is a virtual desktop companion with two jobs:
   - WebSocket `/ws` pushes timer ticks, session events, reminders and replies to the app.
     `events.py`: a `Watcher` diffs session state each second and after every API call,
     so each event is sent exactly once: `hello` (on connect), `tick`, `session_started`,
-    `status`, `pomodoro_phase`, `session_ended`.
+    `status`, `pomodoro_phase`, `session_ended`, `goal_reached`, `stats_changed`.
+    Ticks carry `today` ({date, seconds, goal_minutes, goal_met}) so the Stats tab
+    updates live without refetching.
   - Requests carrying an `Origin` header (i.e. from a browser) are refused, HTTP and WS.
     Herbie's own clients (CLI, Electron main process) send none.
   - Crash recovery: the backend heartbeats `last_seen_at`; on startup an open session
@@ -87,7 +104,12 @@ Herbie is a virtual desktop companion with two jobs:
   - Vanilla JS, no bundler; Electron is the only npm dependency.
   - `main.js` (window, click-through, drag, IPC) · `preload.cjs` (the renderer's only API)
     · `src/backend.js` (REST + `/ws` client; only the main process talks to the backend,
-    through a fixed route allow-list) · `src/skins.js` (skin loader/validator).
+    through a fixed route allow-list; `{id}` and query params must be integers and
+    listed per route) · `src/skins.js` (skin loader/validator).
+  - The panel has Focus and Stats tabs. `renderer/stats.js` is the Stats tab's DOM,
+    `renderer/stats-view.js` its pure (tested) logic. Charts follow the dataviz rules:
+    one hue (`--chart: #0d9488`, ≥3:1 on the card), hover/focus tooltips, an sr-only
+    table. The page CSP blocks inline `style=""`: set styles via `element.style`.
   - `renderer/view.js` holds pure display logic (ring, art state, Herbie's lines) and is
     unit-tested; `renderer/renderer.js` is the DOM glue.
   - Skin states: idle, focusing, talking, break, celebrating (svg/png/webp/gif); missing

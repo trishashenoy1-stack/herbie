@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('herbie', {
   skin: () => ipcRenderer.invoke('skin'),
-  api: (name, body) => ipcRenderer.invoke('api', name, body),
+  api: (name, body, params) => ipcRenderer.invoke('api', name, body, params),
   ready: () => ipcRenderer.send('ready'),
   onEvent: (callback) => {
     ipcRenderer.on('backend-event', (_e, event) => callback(event));
