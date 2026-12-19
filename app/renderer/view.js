@@ -122,8 +122,31 @@ export const lines = {
 
   resumed: () => 'Back online. Picking up where we left off!',
 
-  offline: () => "Can't reach my brain. Is the backend running?",
+  offline: (problem) =>
+    ({
+      outdated: 'My brain is out of date. Restart the backend!',
+      stream: "I can't hear the backend. Check its log?",
+    })[problem] ?? "Can't reach my brain. Is the backend running?",
 };
+
+// ---------------------------------------------------------------- why Start is disabled
+
+/**
+ * Why the Start button can't be used right now, or null if it can. Never leave a
+ * disabled button unexplained.
+ */
+export function startBlockedReason({ connected, problem, busy }) {
+  if (!connected) {
+    return (
+      {
+        unreachable: "Can't reach the backend. Is it running?",
+        outdated: 'The backend is out of date. Restart it (npm run dev).',
+        stream: "Can't open the live connection to the backend. Check its log.",
+      }[problem] ?? 'Connecting to the backend…'
+    );
+  }
+  return busy ? 'Working…' : null;
+}
 
 // ---------------------------------------------------------------- start form
 

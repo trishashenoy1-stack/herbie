@@ -36,6 +36,11 @@ from herbie.stats import StatsService
 
 HOST = "127.0.0.1"
 PORT = 8765
+# Bump when the app starts depending on new backend behaviour (an endpoint, an event).
+# app/src/backend.js has REQUIRED_API_VERSION; a test keeps the two in step, and the app and
+# `npm run dev` refuse to use an older backend instead of failing silently.
+#   1 sessions · 2 + /ws events · 3 + stats, history, edit/delete, settings
+API_VERSION = 3
 HEARTBEAT_SECONDS = 15.0
 TICK_SECONDS = 1.0
 
@@ -135,8 +140,8 @@ def create_app(
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "api_version": API_VERSION}
 
     # Mutating endpoints are async so they can notify WebSocket clients right away.
     # The SQLite calls they make are sub-millisecond, so running them on the loop is fine.

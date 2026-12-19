@@ -8,22 +8,24 @@ import { fileURLToPath } from 'node:url';
 
 import electronPath from 'electron';
 
+import { probeHealth, REQUIRED_API_VERSION } from '../src/backend.js';
+
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BACKEND_DIR = path.resolve(APP_DIR, '..', 'backend');
 const PORT = process.env.HERBIE_PORT ?? '8765';
 const BASE_URL = `http://127.0.0.1:${PORT}`;
-const HEALTH_URL = `${BASE_URL}/health`;
 
 const log = (msg) => console.log(`[herbie] ${msg}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function healthy() {
-  try {
-    const res = await fetch(HEALTH_URL, { signal: AbortSignal.timeout(1000) });
-    return res.ok;
-  } catch {
-    return false;
-  }
+const healthy = async () => (await probeHealth(BASE_URL, fetch, 1000)).up;
+
+/** PIDs listening on the port, for telling the user what to stop. */
+function listeningPids() {
+  const out = spawnSync('lsof', ['-nP', `-iTCP:${PORT}`, '-sTCP:LISTEN', '-t'], {
+    encoding: 'utf8',
+  });
+  return (out.stdout ?? '').split('\n').filter(Boolean);
 }
 
 let backend = null;
@@ -44,7 +46,21 @@ process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
 async function main() {
-  if (await healthy()) {
+  const existing = await probeHealth(BASE_URL, fetch, 1000);
+  if (existing.up && existing.apiVersion < REQUIRED_API_VERSION) {
+    // Reusing it would leave the app with no live connection and a dead Start button.
+    const pids = listeningPids();
+    log(`A backend is already running on 127.0.0.1:${PORT}, but it's out of date`);
+    log(
+      `(API v${existing.apiVersion}; this app needs v${REQUIRED_API_VERSION}). It was started before the latest update.`,
+    );
+    log(
+      pids.length
+        ? `Stop it, then run this again:  kill ${pids.join(' ')}`
+        : 'Stop it, then run this again.',
+    );
+    process.exit(1);
+  } else if (existing.up) {
     log(`Backend already running on 127.0.0.1:${PORT}, using it.`);
   } else {
     log('Syncing backend dependencies…');

@@ -22,7 +22,7 @@ def test_binds_to_localhost_only():
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json() == {"status": "ok", "api_version": api.API_VERSION}
 
 
 def test_full_countdown_flow(client, clock):

@@ -7,6 +7,7 @@ import {
   isResting,
   lines,
   modeLabel,
+  startBlockedReason,
   ringFor,
   startRequest,
 } from './view.js';
@@ -35,6 +36,7 @@ const el = {
   brk: $('break'),
   formError: $('form-error'),
   startBtn: $('start-btn'),
+  startHint: $('start-hint'),
   sessionView: $('session-view'),
   svMeta: $('sv-meta'),
   svClock: $('sv-clock'),
@@ -51,6 +53,7 @@ const state = {
   session: null,
   recent: [],
   connected: false,
+  problem: null, // why we're not connected: 'unreachable' | 'outdated' | 'stream'
   panelOpen: false,
   tab: 'focus', // 'focus' | 'stats'
   mode: 'countdown',
@@ -152,7 +155,11 @@ function renderPanel() {
       row.classList.toggle('hidden', row.dataset.for !== state.mode);
     }
     renderRecent();
-    el.startBtn.disabled = state.busy || !state.connected;
+    const blocked = startBlockedReason(state);
+    el.startBtn.disabled = blocked !== null;
+    el.startBtn.title = blocked ?? '';
+    el.startHint.textContent = blocked ?? '';
+    el.startHint.classList.toggle('problem', !state.connected && state.problem !== null);
     return;
   }
 
@@ -235,8 +242,9 @@ function onEvent(event) {
   switch (event.type) {
     case 'connection':
       state.connected = event.connected;
+      state.problem = event.problem ?? null;
       if (event.connected) hush('offline');
-      else say(lines.offline(), { kind: 'offline', sticky: true });
+      else say(lines.offline(state.problem), { kind: 'offline', sticky: true });
       break;
 
     case 'hello':
@@ -316,8 +324,16 @@ async function act(route, body) {
   if (state.busy) return;
   state.busy = true;
   render();
-  const res = await api.api(route, body);
-  state.busy = false;
+  let res;
+  try {
+    res = await api.api(route, body);
+  } catch (err) {
+    // A rejected IPC call must not leave the buttons disabled forever.
+    console.error(err);
+    res = { ok: false, error: 'Something went wrong talking to the backend.' };
+  } finally {
+    state.busy = false;
+  }
   if (!res.ok) {
     if (route === 'start' && state.panelOpen) el.formError.textContent = res.error;
     else say(res.error, { kind: 'error' });

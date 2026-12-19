@@ -9,6 +9,7 @@ import {
   lines,
   modeLabel,
   ringFor,
+  startBlockedReason,
   startRequest,
 } from '../renderer/view.js';
 
@@ -196,4 +197,23 @@ test('startRequest rejects bad input with a friendly message', () => {
     startRequest({ subject: 'R', mode: 'pomodoro', focus: '25', brk: '' }).error,
     /Break/,
   );
+});
+
+test('a disabled Start always says why', () => {
+  const ok = { connected: true, problem: null, busy: false };
+  assert.equal(startBlockedReason(ok), null);
+  assert.equal(startBlockedReason({ ...ok, busy: true }), 'Working…');
+  const down = { connected: false, busy: false };
+  assert.match(startBlockedReason({ ...down, problem: 'unreachable' }), /Can't reach the backend/);
+  assert.match(startBlockedReason({ ...down, problem: 'outdated' }), /out of date.*Restart/);
+  assert.match(startBlockedReason({ ...down, problem: 'stream' }), /live connection/);
+  assert.equal(startBlockedReason({ ...down, problem: null }), 'Connecting to the backend…');
+});
+
+test('Herbie says what is wrong with the backend, briefly', () => {
+  assert.match(lines.offline('outdated'), /out of date/);
+  assert.match(lines.offline('stream'), /can't hear/i);
+  assert.match(lines.offline('unreachable'), /Can't reach/);
+  assert.match(lines.offline(undefined), /Can't reach/);
+  for (const p of ['outdated', 'stream', 'unreachable']) assert.ok(lines.offline(p).length <= 90);
 });

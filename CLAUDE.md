@@ -114,8 +114,17 @@ Herbie is a virtual desktop companion with two jobs:
     unit-tested; `renderer/renderer.js` is the DOM glue.
   - Skin states: idle, focusing, talking, break, celebrating (svg/png/webp/gif); missing
     states fall back to idle. Pick a skin with `HERBIE_SKIN=<name>`.
-  - Run both: `npm run dev` from the root (reuses a backend already on 8765;
-    `HERBIE_PORT` for another port). Tests: `npm test` from the root runs JS + Python.
+  - Run both: `npm run dev` from the root (reuses a backend already on 8765 if it is
+    current, and refuses with the PID to `kill` if it is out of date; `HERBIE_PORT` for
+    another port). Tests: `npm test` from the root runs JS + Python.
+  - Backend/app version check: `/health` returns `api_version` (`API_VERSION` in
+    `backend/herbie/api.py`); the app needs `REQUIRED_API_VERSION` (`app/src/backend.js`).
+    Bump both when the app starts depending on new backend behaviour; a test keeps them
+    equal. A too-old backend is reported, never silently used.
+  - A disabled control must say why. Start shows its reason under the button
+    (`startBlockedReason` in `view.js`): backend unreachable / out of date / live
+    connection failing / connecting / working. The client reports why it's disconnected
+    on the first failure too, not only after a drop (`connection` event has `problem`).
   - `HERBIE_CAPTURE=out.png` (+ optional `HERBIE_CAPTURE_SCRIPT`) screenshots the window
     and quits, for checking UI changes.
 

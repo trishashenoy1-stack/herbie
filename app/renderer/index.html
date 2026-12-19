@@ -86,7 +86,10 @@
             <p class="minutes hint" data-for="stopwatch">Open-ended. End it whenever you like.</p>
 
             <p id="form-error" class="error" role="alert"></p>
-            <button type="submit" class="primary" id="start-btn">Start</button>
+            <button type="submit" class="primary" id="start-btn" aria-describedby="start-hint">
+              Start
+            </button>
+            <p id="start-hint" class="start-hint" role="status"></p>
           </form>
 
           <div id="session-view" class="hidden">

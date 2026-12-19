@@ -3,6 +3,29 @@
 
 export const BASE_URL = process.env.HERBIE_URL ?? 'http://127.0.0.1:8765';
 
+// The oldest backend this app works with (backend/herbie/api.py: API_VERSION; a test keeps
+// them equal). An older one is reported as "outdated" instead of failing silently.
+export const REQUIRED_API_VERSION = 3;
+
+/** Why the app can't talk to the backend. */
+export const PROBLEMS = Object.freeze({
+  unreachable: 'unreachable', // nothing answering on the port
+  outdated: 'outdated', //       answering, but an older version without what the app needs
+  stream: 'stream', //           current version, but the live /ws connection won't open
+});
+
+/** Read /health: { up, apiVersion }. A backend from before versions reports apiVersion 0. */
+export async function probeHealth(baseUrl, fetchImpl = globalThis.fetch, timeoutMs = 1500) {
+  try {
+    const res = await fetchImpl(`${baseUrl}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return { up: false, apiVersion: 0 };
+    const data = await res.json().catch(() => ({}));
+    return { up: true, apiVersion: Number(data?.api_version) || 0 };
+  } catch {
+    return { up: false, apiVersion: 0 };
+  }
+}
+
 // The only backend calls the renderer may make: [method, path, allowed query params].
 // `{id}` in a path is filled from params.id. Params must be non-negative integers.
 export const ROUTES = Object.freeze({
@@ -64,6 +87,15 @@ export class BackendClient {
     this.connected = false;
     this.stopped = false;
     this.retryTimer = null;
+    this.attempt = 0; // bumped per connect(), so a slow diagnosis can't report stale news
+    this.reported = null; // last connection state sent to onEvent
+  }
+
+  /** Why we can't connect right now: one of PROBLEMS. */
+  async diagnose() {
+    const { up, apiVersion } = await probeHealth(this.baseUrl, this.fetchImpl);
+    if (!up) return PROBLEMS.unreachable;
+    return apiVersion < REQUIRED_API_VERSION ? PROBLEMS.outdated : PROBLEMS.stream;
   }
 
   /** Call a named route. Resolves to { ok, status, data } or { ok: false, error }. */
@@ -88,15 +120,19 @@ export class BackendClient {
   /** Open the event stream; reconnects until stop(). Each (re)connect starts with hello. */
   connect() {
     if (this.stopped) return;
+    const attempt = ++this.attempt;
     let ws;
     try {
       ws = new this.WebSocketImpl(wsUrl(this.baseUrl));
     } catch {
-      this.#scheduleRetry();
+      this.#lost(attempt);
       return;
     }
     this.ws = ws;
-    ws.onopen = () => this.#setConnected(true);
+    ws.onopen = () => {
+      this.connected = true;
+      this.#report(true, null);
+    };
     ws.onmessage = (e) => {
       try {
         this.onEvent(JSON.parse(e.data));
@@ -107,8 +143,7 @@ export class BackendClient {
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ws = null;
-      this.#setConnected(false);
-      this.#scheduleRetry();
+      this.#lost(attempt);
     };
     ws.onerror = () => {}; // onclose follows
   }
@@ -121,10 +156,23 @@ export class BackendClient {
     ws?.close();
   }
 
-  #setConnected(value) {
-    if (this.connected === value) return;
-    this.connected = value;
-    this.onEvent({ type: 'connection', connected: value });
+  /** The stream is down (or never came up): work out why, tell the app, retry. */
+  #lost(attempt) {
+    this.connected = false;
+    this.diagnose().then((problem) => {
+      // Skip if we stopped, or already moved on to a newer attempt / reconnected.
+      if (this.stopped || this.attempt !== attempt || this.connected) return;
+      this.#report(false, problem);
+    });
+    this.#scheduleRetry();
+  }
+
+  /** Send a connection event when (connected, problem) changed, including the first one. */
+  #report(connected, problem) {
+    const key = `${connected}:${problem}`;
+    if (this.reported === key) return;
+    this.reported = key;
+    this.onEvent({ type: 'connection', connected, problem });
   }
 
   #scheduleRetry() {

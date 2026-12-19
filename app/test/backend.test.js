@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { BackendClient, ROUTES, routeFor, wsUrl } from '../src/backend.js';
+import {
+  BackendClient,
+  probeHealth,
+  REQUIRED_API_VERSION,
+  ROUTES,
+  routeFor,
+  wsUrl,
+} from '../src/backend.js';
 
 test('only allow-listed routes', () => {
   assert.deepEqual(routeFor('start'), ['POST', '/session/start']);
@@ -70,12 +77,18 @@ class FakeSocket {
   }
 }
 
+const healthFetch = (health) => async () => {
+  if (health === null) throw new TypeError('fetch failed'); // nothing listening
+  return { ok: true, status: 200, json: async () => health };
+};
+
 test('event stream: connection events, messages, reconnect', async () => {
   FakeSocket.all = [];
   const events = [];
   const client = new BackendClient({
     baseUrl: 'http://x',
     WebSocketImpl: FakeSocket,
+    fetchImpl: healthFetch({ status: 'ok', api_version: REQUIRED_API_VERSION }),
     retryMs: 5,
     onEvent: (e) => events.push(e),
   });
@@ -91,12 +104,97 @@ test('event stream: connection events, messages, reconnect', async () => {
   FakeSocket.all[1].onopen();
   client.stop();
   assert.deepEqual(
-    events.map((e) => e.type + (e.connected === undefined ? '' : `:${e.connected}`)),
-    // stop() is deliberate, so it doesn't report a lost connection
-    ['connection:true', 'hello', 'connection:false', 'connection:true'],
+    events.map((e) => (e.type === 'connection' ? `${e.type}:${e.connected}:${e.problem}` : e.type)),
+    ['connection:true:null', 'hello', 'connection:false:stream', 'connection:true:null'],
   );
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(FakeSocket.all.length, 2, 'no reconnect after stop');
+});
+
+async function firstConnectionEvent(health) {
+  FakeSocket.all = [];
+  const events = [];
+  const client = new BackendClient({
+    baseUrl: 'http://x',
+    WebSocketImpl: FakeSocket,
+    fetchImpl: healthFetch(health),
+    retryMs: 1000,
+    onEvent: (e) => events.push(e),
+  });
+  client.connect();
+  FakeSocket.all[0].onclose(); // never connected: the handshake failed
+  await new Promise((r) => setTimeout(r, 10));
+  client.stop();
+  return events;
+}
+
+test('a backend that is down is reported on the very first failure', async () => {
+  assert.deepEqual(await firstConnectionEvent(null), [
+    { type: 'connection', connected: false, problem: 'unreachable' },
+  ]);
+});
+
+test('an old backend (no api_version, no /ws) is reported as outdated', async () => {
+  assert.deepEqual(await firstConnectionEvent({ status: 'ok' }), [
+    { type: 'connection', connected: false, problem: 'outdated' },
+  ]);
+  const older = await firstConnectionEvent({ status: 'ok', api_version: REQUIRED_API_VERSION - 1 });
+  assert.equal(older[0].problem, 'outdated');
+});
+
+test('a current backend whose stream fails is reported as a stream problem', async () => {
+  const events = await firstConnectionEvent({ status: 'ok', api_version: REQUIRED_API_VERSION });
+  assert.equal(events[0].problem, 'stream');
+});
+
+test('a newer backend is fine', async () => {
+  const events = await firstConnectionEvent({
+    status: 'ok',
+    api_version: REQUIRED_API_VERSION + 1,
+  });
+  assert.equal(events[0].problem, 'stream'); // reachable and recent enough; only /ws failed
+});
+
+test('repeated failures report once, not on every retry', async () => {
+  FakeSocket.all = [];
+  const events = [];
+  const client = new BackendClient({
+    baseUrl: 'http://x',
+    WebSocketImpl: FakeSocket,
+    fetchImpl: healthFetch(null),
+    retryMs: 5,
+    onEvent: (e) => events.push(e),
+  });
+  client.connect();
+  for (let i = 0; i < 4; i++) {
+    FakeSocket.all.at(-1).onclose();
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  client.stop();
+  assert.ok(FakeSocket.all.length >= 4);
+  assert.equal(events.length, 1);
+});
+
+test('the version the app requires matches the backend it ships with', async () => {
+  const { readFileSync } = await import('node:fs');
+  const api = readFileSync(new URL('../../backend/herbie/api.py', import.meta.url), 'utf8');
+  const match = api.match(/^API_VERSION = (\d+)/m);
+  assert.ok(match, 'API_VERSION not found in backend/herbie/api.py');
+  assert.equal(Number(match[1]), REQUIRED_API_VERSION);
+});
+
+test('probeHealth: down, old and current backends', async () => {
+  assert.deepEqual(await probeHealth('http://x', healthFetch(null)), { up: false, apiVersion: 0 });
+  assert.deepEqual(await probeHealth('http://x', healthFetch({ status: 'ok' })), {
+    up: true,
+    apiVersion: 0,
+  });
+  assert.deepEqual(await probeHealth('http://x', healthFetch({ status: 'ok', api_version: 3 })), {
+    up: true,
+    apiVersion: 3,
+  });
+  const notOk = async () => ({ ok: false, status: 500, json: async () => ({}) });
+  assert.equal((await probeHealth('http://x', notOk)).up, false);
 });
 
 test('buildRequest fills ids and query params from the allow-list only', async () => {
