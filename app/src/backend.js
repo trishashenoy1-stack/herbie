@@ -5,7 +5,7 @@ export const BASE_URL = process.env.HERBIE_URL ?? 'http://127.0.0.1:8765';
 
 // The oldest backend this app works with (backend/herbie/api.py: API_VERSION; a test keeps
 // them equal). An older one is reported as "outdated" instead of failing silently.
-export const REQUIRED_API_VERSION = 3;
+export const REQUIRED_API_VERSION = 4;
 
 /** Why the app can't talk to the backend. */
 export const PROBLEMS = Object.freeze({
@@ -42,11 +42,32 @@ export const ROUTES = Object.freeze({
   deleteSession: ['DELETE', '/sessions/{id}'],
   settings: ['GET', '/settings'],
   saveSettings: ['PUT', '/settings'],
+  chat: ['POST', '/chat'],
+  chatConfirm: ['POST', '/chat/confirm'],
+  chatHistory: ['GET', '/chat/history'],
+  chatStatus: ['GET', '/chat/status'],
+  tasks: ['GET', '/tasks', ['status']],
+  taskDone: ['POST', '/tasks/{id}/done'],
 });
+
+// Query params are non-negative integers, unless listed here with their allowed words.
+export const ENUM_PARAMS = Object.freeze({ status: ['open', 'done', 'all'] });
+
+// A local model can take a while (a cold start loads gigabytes), so chat gets longer than
+// the default. Everything else is a quick local call.
+export const ROUTE_TIMEOUTS_MS = Object.freeze({ chat: 120_000, chatConfirm: 120_000 });
 
 export function routeFor(name) {
   if (!Object.hasOwn(ROUTES, name)) throw new Error(`Unknown backend route: ${name}`);
   return ROUTES[name];
+}
+
+function queryParam(key, value) {
+  if (Object.hasOwn(ENUM_PARAMS, key)) {
+    if (!ENUM_PARAMS[key].includes(value)) throw new Error(`Bad ${key}: ${value}`);
+    return value;
+  }
+  return intParam(value, key);
 }
 
 function intParam(value, what) {
@@ -63,7 +84,7 @@ export function buildRequest(name, params = {}) {
   for (const [key, value] of Object.entries(params)) {
     if (key === 'id' && template.includes('{id}')) continue;
     if (!allowed.includes(key)) throw new Error(`Route ${name} takes no parameter ${key}`);
-    if (value !== undefined && value !== null) query.set(key, intParam(value, key));
+    if (value !== undefined && value !== null) query.set(key, queryParam(key, value));
   }
   const qs = query.toString();
   return { method, path: qs ? `${path}?${qs}` : path };
@@ -107,7 +128,7 @@ export class BackendClient {
         method,
         headers: hasBody ? { 'content-type': 'application/json' } : {},
         body: hasBody ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal: AbortSignal.timeout(ROUTE_TIMEOUTS_MS[name] ?? this.timeoutMs),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) return { ok: false, status: res.status, error: describeError(data) };

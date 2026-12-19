@@ -12,22 +12,10 @@ import {
   toLocalInput,
   weekBars,
 } from './stats-view.js';
+import { h } from './dom.js';
 
 const PAGE = 10;
 const $ = (id) => document.getElementById(id);
-
-function h(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (key === 'class') node.className = value;
-    else if (key === 'text') node.textContent = value;
-    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-    else if (key === 'style') throw new Error('Set styles via node.style (CSP blocks style="")');
-    else node.setAttribute(key, value);
-  }
-  node.append(...children);
-  return node;
-}
 
 /**
  * @param {object} deps

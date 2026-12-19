@@ -952,3 +952,190 @@ button.link:hover {
     transition: none !important;
   }
 }
+
+/* ------------------------------------------------------------ chat box */
+
+.chatbox {
+  flex-shrink: 0;
+  width: 292px;
+  margin-right: 16px;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+  padding: 8px;
+  background: var(--card);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  animation: pop 0.18s ease-out;
+  transform-origin: 85% 100%;
+}
+
+.chatbox input,
+#chat-form input {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: #fff;
+  outline: none;
+}
+
+.chatbox input:focus,
+#chat-form input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.25);
+}
+
+.chatbox input:disabled,
+#chat-form input:disabled {
+  background: #f1f4f6;
+  color: var(--muted);
+}
+
+.chatbox button.icon {
+  width: 32px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.chatbox button.icon:hover {
+  background: #f1f4f6;
+}
+
+.chatbox button.icon.primary {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: #fff;
+  font-weight: 700;
+}
+
+.chatbox button.icon.primary:hover {
+  background: #0b5f59;
+}
+
+.chat-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.chat-hint:empty {
+  display: none;
+}
+
+/* ------------------------------------------------------------ tasks tab */
+
+.tasks h3,
+.chat h3 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.tasklist {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent-ink);
+  cursor: pointer;
+}
+
+.task-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.task-title {
+  overflow-wrap: anywhere;
+}
+
+.task.done .task-title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.due {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.due.overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ chat tab */
+
+.chatlog {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  user-select: text;
+}
+
+.msg {
+  max-width: 88%;
+  padding: 6px 10px;
+  border-radius: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg.me {
+  align-self: flex-end;
+  background: var(--accent-ink);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+
+.msg.herbie {
+  align-self: flex-start;
+  background: #eef2f5;
+  border-bottom-left-radius: 4px;
+}
+
+.msg.err {
+  background: #fbeceb;
+  color: #8f2a26;
+}
+
+#chat-form {
+  display: flex;
+  gap: 6px;
+}
+
+#chat-form input {
+  flex: 1;
+}
+
+#chat-form .primary {
+  width: auto;
+  padding: 0 12px;
+}

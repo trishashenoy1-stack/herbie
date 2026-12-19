@@ -13,4 +13,13 @@ contextBridge.exposeInMainWorld('herbie', {
   dragMove: (x, y) => ipcRenderer.send('drag-move', { x, y }),
   dragEnd: () => ipcRenderer.send('drag-end'),
   contextMenu: () => ipcRenderer.send('context-menu'),
+  focus: () => ipcRenderer.send('focus'),
+  floatOver: () => ipcRenderer.send('float', true),
+  floatBack: () => ipcRenderer.send('float', false),
+  onHotkey: (callback) => {
+    ipcRenderer.on('hotkey', () => callback());
+  },
+  onHotkeyFailed: (callback) => {
+    ipcRenderer.on('hotkey-failed', (_e, key) => callback(String(key)));
+  },
 });

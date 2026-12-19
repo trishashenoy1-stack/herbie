@@ -221,3 +221,45 @@ test('null body is no body (IPC can turn undefined into null)', async () => {
   await new BackendClient({ fetchImpl: f.impl }).call('statsSummary', null, {});
   assert.equal(f.calls[0].init.body, undefined);
 });
+
+test('chat and task routes are on the allow-list, with strict params', async () => {
+  const { buildRequest, ROUTE_TIMEOUTS_MS } = await import('../src/backend.js');
+  assert.deepEqual(buildRequest('chat'), { method: 'POST', path: '/chat' });
+  assert.deepEqual(buildRequest('chatConfirm'), { method: 'POST', path: '/chat/confirm' });
+  assert.equal(buildRequest('chatHistory').path, '/chat/history');
+  assert.equal(buildRequest('chatStatus').path, '/chat/status');
+  assert.equal(buildRequest('tasks', { status: 'done' }).path, '/tasks?status=done');
+  assert.equal(buildRequest('tasks').path, '/tasks');
+  assert.equal(buildRequest('taskDone', { id: 4 }).path, '/tasks/4/done');
+  // Words only from the fixed list; ids stay integers.
+  assert.throws(() => buildRequest('tasks', { status: 'everything' }), /Bad status/);
+  assert.throws(() => buildRequest('tasks', { status: '../x' }), /Bad status/);
+  assert.throws(() => buildRequest('taskDone', { id: 'all' }), /Bad id/);
+  assert.throws(() => buildRequest('chat', { q: 1 }), /no parameter q/);
+  assert.throws(() => buildRequest('history', { limit: 'open' }), /Bad limit/);
+  // Chat may take a while on a cold model; nothing else gets the long timeout.
+  assert.ok(ROUTE_TIMEOUTS_MS.chat >= 60_000);
+  assert.equal(ROUTE_TIMEOUTS_MS.pause, undefined);
+});
+
+test('chat calls wait longer than the default timeout', async () => {
+  let signal;
+  const client = new BackendClient({
+    timeoutMs: 10,
+    fetchImpl: async (_url, init) => {
+      signal = init.signal;
+      // Like real fetch, give up when the signal fires.
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 60);
+        init.signal.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal.reason);
+        });
+      });
+      return { ok: true, status: 200, json: async () => ({ reply: 'hi' }) };
+    },
+  });
+  assert.equal((await client.call('chat', { message: 'hi' })).data.reply, 'hi');
+  assert.equal(signal.aborted, false);
+  assert.equal((await client.call('current')).ok, false); // 10 ms default: too slow
+});

@@ -65,6 +65,14 @@ Herbie is a virtual desktop companion with two jobs:
 - Local models are unreliable with tools, so: tool descriptions are short; **every tool
   call is validated** (known tool, argument names/types/ranges) before it runs; an invalid
   call is never guessed at or retried. Herbie asks me to rephrase instead.
+  - **Least privilege per message:** the agent is only offered the tool groups the message
+    is about (`router.tool_groups`: "pause the music" gets Spotify, never the focus
+    tools). A message with no clue gets **read-only** tools only (`Tool.readonly`), so a
+    bare "work" can't start a session. A call to a tool that wasn't offered is invalid.
+  - A job-sounding message answered with no tool call (the model just *says* "Done!")
+    gets one nudge to call the tool or say it was only chat.
+  - References like "the ODE task" resolve by id or title text (filler words ignored,
+    extra words tolerated); two matches are never guessed between.
 - Conversation history is kept per day (SQLite, last 10 messages go to the model, older
   days are not sent and are pruned after 7 days).
 - Tools:
@@ -97,11 +105,27 @@ Herbie is a virtual desktop companion with two jobs:
   - `db.py` — SQLite at `~/.herbie/herbie.db` (override with `HERBIE_DB`); timestamps
     stored as UTC ISO strings. A lock file next to the DB keeps it to one backend at a time.
   - `api.py` — FastAPI app (`create_app()`), `cli.py` — `herbie` CLI that talks to it.
-  - `assistant.py`, `router.py`, `tools/` — see Assistant.
-  - WebSocket `/ws` pushes timer ticks, session events, reminders and replies to the app.
+  - Assistant modules (see Assistant): `llm.py` (Ollama client, typed errors, status),
+    `router.py`, `assistant.py` (agent loop, staging, per-day history), `tools/` (one file
+    per group; `base.py` = schema validation + allow-list; `runner.py` = the only way to
+    touch the OS: `osascript`/`open`/`shortcuts`, no shell; math runs SymPy in a separate
+    sandboxed process), `timeparse.py` (the model passes the user's words, "monday" or
+    "10 min"; this resolves them, never the model), `todo.py`, `reminders.py` (+ `Notifier`),
+    `chatlog.py`. Schema v3 adds `tasks`, `reminders`, `chat_messages`.
+  - Endpoints: `POST /chat {message}` (always 200; `kind` = chat|tool|confirm|clarify|error,
+    `problem` = ollama_down|model_missing|…), `POST /chat/confirm {id, approve}`,
+    `GET /chat/history`, `GET /chat/status`, `GET /tasks?status=open|done|all`,
+    `POST /tasks/{id}/done {done}`. `create_app(model=, runner=, app_dirs=)` inject the
+    model and command runner, so tests never need Ollama or touch the Mac.
+    CLI: `herbie chat "…"` (asks y/N for deletions).
+  - The assistant logs each tool call (name + arguments) to the backend console.
+  - WebSocket `/ws` pushes timer ticks, session events, reminders and due tasks to the app.
     `events.py`: a `Watcher` diffs session state each second and after every API call,
     so each event is sent exactly once: `hello` (on connect), `tick`, `session_started`,
-    `status`, `pomodoro_phase`, `session_ended`, `goal_reached`, `stats_changed`.
+    `status`, `pomodoro_phase`, `session_ended`, `goal_reached`, `stats_changed`,
+    `reminder`, `task_due`, `tasks_changed`. Reminders and due tasks are marked delivered
+    only once a client received them (`Hub.broadcast` returns the count), so they queue
+    while the app is closed and arrive (with `late_seconds`) on the next launch.
     Ticks carry `today` ({date, seconds, goal_minutes, goal_met}) so the Stats tab
     updates live without refetching.
   - Requests carrying an `Origin` header (i.e. from a browser) are refused, HTTP and WS.
@@ -114,11 +138,21 @@ Herbie is a virtual desktop companion with two jobs:
   loaded as a swappable skin from `app/skins/<name>/` (one image per state + skin.json)
   with shared CSS animations on top. Click-through except on the character and panels.
   - Vanilla JS, no bundler; Electron is the only npm dependency.
-  - `main.js` (window, click-through, drag, IPC) · `preload.cjs` (the renderer's only API)
-    · `src/backend.js` (REST + `/ws` client; only the main process talks to the backend,
-    through a fixed route allow-list; `{id}` and query params must be integers and
-    listed per route) · `src/skins.js` (skin loader/validator).
-  - The panel has Focus and Stats tabs. `renderer/stats.js` is the Stats tab's DOM,
+  - `main.js` (window, click-through, drag, IPC, the Cmd+Shift+H global hotkey, float-over
+    for reminders) · `preload.cjs` (the renderer's only API) · `src/backend.js` (REST +
+    `/ws` client; only the main process talks to the backend, through a fixed route
+    allow-list; `{id}` and query params must be integers, except `status`, which must be
+    open|done|all; chat routes get a 120 s timeout, the rest 5 s) · `src/skins.js` (skin
+    loader/validator) · `src/float.js` (where Herbie floats to).
+  - Clicking Herbie (or the hotkey) opens the chat box above him (no placeholder text; ☰
+    opens the full panel; it closes itself after 30 s idle; Esc closes it first, then the
+    panel). `renderer/chat.js` is the box and Chat tab, `tasks.js` the Tasks tab (tick
+    off / reopen; add and delete go through chat), `chat-view.js` the pure tested logic
+    (long-reply rule: > 150 chars or > 3 lines is trimmed in the bubble and opens the Chat
+    tab), `dom.js` the shared `h()` helper. Reminders and due tasks are sticky bubbles with
+    "Got it" (and "Done" for tasks); Herbie floats to the middle of the screen, then back.
+    A destructive request shows a Yes/No bubble; nothing runs until "Yes".
+  - The panel has Focus, Stats, Tasks and Chat tabs. `renderer/stats.js` is the Stats tab's DOM,
     `renderer/stats-view.js` its pure (tested) logic. Charts follow the dataviz rules:
     one hue (`--chart: #0d9488`, ≥3:1 on the card), hover/focus tooltips, an sr-only
     table. The page CSP blocks inline `style=""`: set styles via `element.style`.
@@ -138,7 +172,9 @@ Herbie is a virtual desktop companion with two jobs:
     connection failing / connecting / working. The client reports why it's disconnected
     on the first failure too, not only after a drop (`connection` event has `problem`).
   - `HERBIE_CAPTURE=out.png` (+ optional `HERBIE_CAPTURE_SCRIPT`) screenshots the window
-    and quits, for checking UI changes.
+    and quits, for checking UI changes. It never grabs the keyboard or the hotkey.
+    Test windows are always-on-top and clickable, so use a scratch backend
+    (`HERBIE_DB`, `herbie serve --port`, `HERBIE_URL`) and never your real one.
 
 ## Herbie's personality
 Eager, upbeat lab-assistant robot. Short sentences, light humor, never guilt-trippy.

@@ -13,6 +13,9 @@ import {
 } from './view.js';
 import { createStats } from './stats.js';
 import { statLines } from './stats-view.js';
+import { createChat } from './chat.js';
+import { createTasks } from './tasks.js';
+import { enqueueNotice, reminderNotice, taskNotice } from './chat-view.js';
 
 const api = window.herbie;
 const $ = (id) => document.getElementById(id);
@@ -46,6 +49,13 @@ const el = {
   focusTab: $('focus-tab'),
 };
 
+const tabPanels = {
+  focus: $('focus-tab'),
+  stats: $('stats-tab'),
+  tasks: $('tasks-tab'),
+  chat: $('chat-tab'),
+};
+
 const RING_CIRCUMFERENCE = 2 * Math.PI * 32;
 
 const state = {
@@ -55,15 +65,34 @@ const state = {
   connected: false,
   problem: null, // why we're not connected: 'unreachable' | 'outdated' | 'stream'
   panelOpen: false,
-  tab: 'focus', // 'focus' | 'stats'
+  tab: 'focus', // 'focus' | 'stats' | 'tasks' | 'chat'
   mode: 'countdown',
   bubble: null, // { text, actions: [{label, primary, run}], kind, until }
   talkUntil: 0,
   celebrateUntil: 0,
   busy: false,
+  thinking: false, // waiting for the local model
 };
 
-const stats = createStats({ call: (...args) => api.api(...args), say, hush });
+const call = (...args) => api.api(...args);
+const stats = createStats({ call, say, hush });
+const tasks = createTasks({ call, say });
+const chat = createChat({
+  call,
+  say,
+  hush,
+  setThinking(on) {
+    state.thinking = on;
+    render();
+  },
+  openTab,
+  focusWindow: () => api.focus(),
+  openPanel: () => togglePanel(true),
+});
+
+// Reminders and due tasks wait here until dismissed, one at a time.
+let notices = [];
+let activeNotice = null;
 
 let bubbleTimer = null;
 let moodTimer = null;
@@ -81,7 +110,7 @@ function renderHerbie() {
   if (!state.skin) return;
   const now = Date.now();
   const celebrating = now < state.celebrateUntil;
-  const talking = now < state.talkUntil;
+  const talking = now < state.talkUntil || state.thinking;
   const art = state.skin.states[artState({ session: state.session, talking, celebrating })];
   if (el.art.getAttribute('src') !== art) el.art.setAttribute('src', art);
   el.herbie.classList.toggle('celebrate', celebrating);
@@ -132,17 +161,23 @@ function renderPanel() {
   el.panel.classList.toggle('hidden', !state.panelOpen);
   if (!state.panelOpen) {
     stats.hide();
+    tasks.hide();
+    chat.hide();
     return;
   }
   for (const tab of document.querySelectorAll('.tabs button')) {
     tab.setAttribute('aria-selected', String(tab.dataset.tab === state.tab));
   }
-  el.focusTab.classList.toggle('hidden', state.tab !== 'focus');
-  if (state.tab === 'stats') {
-    stats.show();
-    return;
+  for (const [name, node] of Object.entries(tabPanels)) {
+    node.classList.toggle('hidden', state.tab !== name);
   }
-  stats.hide();
+  if (state.tab === 'stats') stats.show();
+  else stats.hide();
+  if (state.tab === 'tasks') tasks.show();
+  else tasks.hide();
+  if (state.tab === 'chat') chat.show();
+  else chat.hide();
+  if (state.tab !== 'focus') return;
   const s = state.session;
   el.form.classList.toggle('hidden', Boolean(s));
   el.sessionView.classList.toggle('hidden', !s);
@@ -212,6 +247,47 @@ function hush(kind) {
   clearTimeout(bubbleTimer);
   state.bubble = null;
   state.talkUntil = 0;
+  if (activeNotice) showNotice(); // a reminder waits for its "Got it", whatever else was said
+  render();
+}
+
+// ------------------------------------------------------------------ reminders
+
+/** Queue a reminder or due task; Herbie floats over to say it. */
+function notify(notice) {
+  const queue = enqueueNotice(notices, activeNotice, notice);
+  if (queue === notices) return;
+  notices = queue;
+  if (!activeNotice) nextNotice();
+}
+
+function nextNotice() {
+  activeNotice = notices.shift() ?? null;
+  if (!activeNotice) {
+    hush('notice');
+    api.floatBack();
+    return;
+  }
+  api.floatOver();
+  showNotice();
+}
+
+function showNotice() {
+  const n = activeNotice;
+  const actions = [{ label: 'Got it', primary: true, run: nextNotice }];
+  if (n.taskId !== null) {
+    actions.unshift({
+      label: 'Done',
+      run: async () => {
+        await call('taskDone', { done: true }, { id: n.taskId });
+        nextNotice();
+      },
+    });
+  }
+  const text = notices.length ? `${n.text} (+${notices.length} more)` : n.text;
+  clearTimeout(bubbleTimer);
+  state.bubble = { text, actions, kind: 'notice' };
+  celebrate();
   render();
 }
 
@@ -243,8 +319,10 @@ function onEvent(event) {
     case 'connection':
       state.connected = event.connected;
       state.problem = event.problem ?? null;
-      if (event.connected) hush('offline');
-      else say(lines.offline(state.problem), { kind: 'offline', sticky: true });
+      if (event.connected) {
+        hush('offline');
+        chat.loadHistory();
+      } else say(lines.offline(state.problem), { kind: 'offline', sticky: true });
       break;
 
     case 'hello':
@@ -303,6 +381,19 @@ function onEvent(event) {
 
     case 'stats_changed':
       stats.changed();
+      return;
+
+    case 'reminder':
+      notify(reminderNotice(event));
+      return;
+
+    case 'task_due':
+      notify(taskNotice(event.task));
+      tasks.changed();
+      return;
+
+    case 'tasks_changed':
+      tasks.changed();
       return;
 
     default:
@@ -384,6 +475,7 @@ for (const tab of document.querySelectorAll('.tabs button')) {
 
 function togglePanel(open = !state.panelOpen) {
   state.panelOpen = open;
+  if (open) chat.close();
   el.formError.textContent = '';
   render();
   if (open && !state.session && state.tab === 'focus') {
@@ -392,9 +484,33 @@ function togglePanel(open = !state.panelOpen) {
   }
 }
 
+function openTab(tab) {
+  state.tab = tab;
+  state.panelOpen = true;
+  chat.closeIfEmpty();
+  render();
+}
+
+/** Clicking Herbie opens the chat box; if the panel is open, it closes that first. */
+function onHerbieClick() {
+  if (state.panelOpen) togglePanel(false);
+  else if (chat.isOpen()) chat.close();
+  else chat.open();
+}
+
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.panelOpen) togglePanel(false);
+  if (e.key !== 'Escape') return;
+  if (chat.isOpen()) chat.close();
+  else if (state.panelOpen) togglePanel(false);
 });
+
+api.onHotkey(() => chat.open());
+api.onHotkeyFailed((key) =>
+  say(`I couldn't grab ${key}; another app has it. Click me to chat instead.`, {
+    kind: 'error',
+    ms: 8000,
+  }),
+);
 
 // Click-through: take the mouse only while it's over an interactive element.
 let interactive = false;
@@ -439,7 +555,7 @@ function endPress(e, cancelled = false) {
     api.dragEnd();
     updateInteractive(document.elementFromPoint(e.clientX, e.clientY));
   } else if (!cancelled) {
-    togglePanel();
+    onHerbieClick();
   }
 }
 
@@ -473,4 +589,4 @@ init().catch((err) => {
 });
 
 // Dev hooks for HERBIE_CAPTURE screenshots.
-window.__herbie = { state, render, togglePanel, say };
+window.__herbie = { state, render, togglePanel, say, chat, tasks, notify, openTab };

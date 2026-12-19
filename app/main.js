@@ -1,11 +1,12 @@
 // Electron main process: the floating window, click-through, dragging, backend bridge.
 
-import { app, BrowserWindow, ipcMain, Menu, screen } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BackendClient } from './src/backend.js';
+import { floatTarget } from './src/float.js';
 import { loadSkin, skinDir } from './src/skins.js';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,12 @@ const MARGIN = 16;
 let win = null;
 let backend = null;
 let drag = null;
+let home = null; // where Herbie lives while he's floated over for a reminder
+let hotkeyFailed = false;
+
+// Opens the chat box from anywhere. (Clicking Herbie does the same.)
+const HOTKEY = 'CommandOrControl+Shift+H';
+const HOTKEY_LABEL = 'Cmd+Shift+H';
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -123,6 +130,51 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+// ---------------------------------------------------------------- focus, hotkey, float
+
+/** Take keyboard focus (the window is shown without it so it never steals focus on launch). */
+function focusWindow() {
+  if (!win || process.env.HERBIE_CAPTURE) return; // screenshot runs must not grab the keyboard
+  app.focus({ steal: true });
+  win.show();
+  win.focus();
+  win.setIgnoreMouseEvents(false);
+}
+
+function registerHotkey() {
+  // Screenshots and tests shouldn't grab a global shortcut.
+  if (process.env.HERBIE_CAPTURE) return;
+  let ok = false;
+  try {
+    ok = globalShortcut.register(HOTKEY, () => {
+      focusWindow();
+      send('hotkey');
+    });
+  } catch {
+    ok = false;
+  }
+  hotkeyFailed = !ok;
+  console.log(ok ? `Hotkey ${HOTKEY_LABEL} ready.` : `Couldn't register ${HOTKEY_LABEL}.`);
+}
+
+/** Reminders: Herbie floats to the middle of the screen, then back when dismissed. */
+function floatOver() {
+  if (!win || drag) return;
+  if (!home) {
+    const [x, y] = win.getPosition();
+    home = { x, y };
+  }
+  const area = screen.getDisplayMatching(win.getBounds()).workArea;
+  const { x, y } = floatTarget(area, { width: WIN_WIDTH, height: WIN_HEIGHT });
+  win.setPosition(x, y, true); // animated on macOS
+}
+
+function floatBack() {
+  if (!win || !home) return;
+  win.setPosition(home.x, home.y, true);
+  home = null;
+}
+
 // ---------------------------------------------------------------- IPC
 
 function registerIpc() {
@@ -130,7 +182,12 @@ function registerIpc() {
 
   ipcMain.handle('api', (_e, name, body, params) => backend.call(name, body, params));
 
+  ipcMain.on('focus', focusWindow);
+
+  ipcMain.on('float', (_e, over) => (over ? floatOver() : floatBack()));
+
   ipcMain.on('ready', () => {
+    if (hotkeyFailed) send('hotkey-failed', HOTKEY_LABEL);
     // (Re)connect once the page is listening, so it always gets a fresh hello.
     backend?.stop();
     backend = new BackendClient({ onEvent: (event) => send('backend-event', event) });
@@ -144,6 +201,7 @@ function registerIpc() {
 
   ipcMain.on('drag-start', (_e, point) => {
     if (!win) return;
+    home = null; // picked him up: wherever he's put down is home now
     const [wx, wy] = win.getPosition();
     drag = { sx: point.x, sy: point.y, wx, wy };
     win.setIgnoreMouseEvents(false);
@@ -185,8 +243,10 @@ app.whenReady().then(() => {
   backend = new BackendClient();
   registerIpc();
   createWindow();
+  registerHotkey();
 });
 
 app.on('second-instance', () => win?.showInactive());
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => backend?.stop());
+app.on('will-quit', () => globalShortcut.unregisterAll());

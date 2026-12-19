@@ -11,11 +11,6 @@
   </head>
   <body>
     <main id="root">
-      <div id="bubble" class="bubble hidden" data-interactive role="status" aria-live="polite">
-        <p id="bubble-text"></p>
-        <div id="bubble-actions" class="actions"></div>
-      </div>
-
       <section id="panel" class="panel hidden" data-interactive aria-label="Herbie">
         <div class="tabs" role="tablist" aria-label="Panel">
           <button
@@ -35,6 +30,18 @@
             aria-controls="stats-tab"
           >
             Stats
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-tasks"
+            data-tab="tasks"
+            aria-controls="tasks-tab"
+          >
+            Tasks
+          </button>
+          <button type="button" role="tab" id="tab-chat" data-tab="chat" aria-controls="chat-tab">
+            Chat
           </button>
         </div>
 
@@ -154,7 +161,49 @@
 
           <p id="st-error" class="error" role="alert"></p>
         </div>
+
+        <div id="tasks-tab" class="tasks hidden" role="tabpanel" aria-labelledby="tab-tasks">
+          <div class="section-head">
+            <h3>To-dos</h3>
+            <div id="tk-filter" class="seg" role="radiogroup" aria-label="Show">
+              <button type="button" role="radio" data-filter="open">Open</button>
+              <button type="button" role="radio" data-filter="done">Done</button>
+            </div>
+          </div>
+          <p id="tk-empty" class="muted hidden"></p>
+          <ul id="tk-list" class="tasklist"></ul>
+          <p id="tk-error" class="error" role="alert"></p>
+        </div>
+
+        <div id="chat-tab" class="chat hidden" role="tabpanel" aria-labelledby="tab-chat">
+          <ul id="chat-log" class="chatlog" aria-label="Today's chat"></ul>
+          <form id="chat-form" autocomplete="off">
+            <input id="chat-input2" maxlength="500" aria-label="Message Herbie" />
+            <button type="submit" class="primary">Send</button>
+          </form>
+          <p id="chat-hint2" class="chat-hint" role="status"></p>
+        </div>
       </section>
+
+      <form id="chat-box" class="chatbox hidden" data-interactive autocomplete="off">
+        <input id="chat-input" maxlength="500" aria-label="Message Herbie" />
+        <button type="submit" class="primary icon" aria-label="Send" title="Send">↑</button>
+        <button
+          type="button"
+          id="chat-more"
+          class="icon"
+          aria-label="Open the full panel"
+          title="Open the full panel"
+        >
+          ☰
+        </button>
+        <p id="chat-hint" class="chat-hint" role="status"></p>
+      </form>
+
+      <div id="bubble" class="bubble hidden" data-interactive role="status" aria-live="polite">
+        <p id="bubble-text"></p>
+        <div id="bubble-actions" class="actions"></div>
+      </div>
 
       <div id="stage">
         <div id="ring" class="ring hidden" aria-hidden="true">
@@ -173,7 +222,7 @@
           id="herbie"
           class="herbie"
           data-interactive
-          title="Click: panel · Drag: move · Right-click: menu"
+          title="Click: chat · Drag: move · Right-click: menu · Cmd+Shift+H"
         >
           <img id="art" alt="Herbie" draggable="false" />
           <div class="zzz" aria-hidden="true"><span>z</span><span>z</span><span>z</span></div>
