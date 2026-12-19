@@ -18,6 +18,7 @@
     <rect x="53" y="13" width="54" height="28" rx="7" fill="#34414c"/>
     <path d="M 57 30 Q 66 19 75 30" fill="none" stroke="#bfe9fb" stroke-width="3" stroke-linecap="round"/><path d="M 85 30 Q 94 19 103 30" fill="none" stroke="#bfe9fb" stroke-width="3" stroke-linecap="round"/>
     
+    <path d="M 55 33 l 4 3 M 59 31 l 4 3 M 105 33 l -4 3 M 101 31 l -4 3" stroke="#ee9aa8" stroke-width="2" stroke-linecap="round"/>
     <rect x="66" y="45" width="28" height="4" rx="2" fill="#aab5bd"/>
     <path d="M 136 12 l 2.2 6 6 2.2 -6 2.2 -2.2 6 -2.2 -6 -6 -2.2 6 -2.2 z" fill="#f2b632"/><path d="M 22 8 l 1.6 4.4 4.4 1.6 -4.4 1.6 -1.6 4.4 -1.6 -4.4 -4.4 -1.6 4.4 -1.6 z" fill="#2f6fd0"/>
   </g>
