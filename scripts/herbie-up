@@ -1,0 +1,65 @@
+#!/bin/bash
+# Start H.E.R.B.I.E. (backend + app) in the background. Logs: ~/.herbie/logs/herbie.log
+# Safe to run twice: if he's already up it just says so.
+#   herbie-up            print progress
+#   herbie-up --quiet    print only problems (used by Herbie.app)
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Spotlight/Dock launches get a bare PATH: make sure node, npm and uv are found.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+DATA="$HOME/.herbie"
+LOGS="$DATA/logs"
+LOG="$LOGS/herbie.log"
+PIDFILE="$DATA/dev.pid"
+PORT="${HERBIE_PORT:-8765}"
+QUIET=0
+[ "$1" = "--quiet" ] && QUIET=1
+say() { [ "$QUIET" = 1 ] || echo "$@"; }
+
+mkdir -p "$LOGS"
+
+running_pid() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q "scripts/dev.mjs"; then
+    echo "$pid"
+  fi
+}
+
+if [ -n "$(running_pid)" ]; then
+  say "H.E.R.B.I.E. is already running (pid $(running_pid))."
+  exit 0
+fi
+
+if ! command -v node >/dev/null || ! command -v uv >/dev/null; then
+  echo "Need node and uv on the PATH (brew install node uv)." >&2
+  exit 1
+fi
+
+# Keep the log from growing forever.
+if [ -f "$LOG" ] && [ "$(stat -f %z "$LOG")" -gt 5000000 ]; then
+  mv "$LOG" "$LOG.old"
+fi
+echo "--- $(date '+%Y-%m-%d %H:%M:%S') herbie-up" >> "$LOG"
+
+cd "$ROOT" || exit 1
+nohup npm run dev >> "$LOG" 2>&1 < /dev/null &
+STARTER=$!
+disown "$STARTER" 2>/dev/null
+
+say "Starting H.E.R.B.I.E. (log: $LOG)…"
+for _ in $(seq 1 120); do
+  if curl -fs --max-time 1 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 \
+     && [ -n "$(running_pid)" ]; then
+    say "H.E.R.B.I.E. is up. Stop him with herbie-down (or right-click him → Quit)."
+    exit 0
+  fi
+  if ! kill -0 "$STARTER" 2>/dev/null; then
+    echo "H.E.R.B.I.E. didn't start. Last lines of $LOG:" >&2
+    tail -n 8 "$LOG" >&2
+    exit 1
+  fi
+  sleep 0.5
+done
+echo "Still starting after 60 s. Check $LOG" >&2
+exit 1

@@ -3,6 +3,8 @@
 // HERBIE_PORT picks another port (default 8765), e.g. to run a second copy for testing.
 
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +28,15 @@ function listeningPids() {
     encoding: 'utf8',
   });
   return (out.stdout ?? '').split('\n').filter(Boolean);
+}
+
+// `herbie-down` reads this to find us (only for the default port, so a test copy on another
+// port never overwrites the real one).
+const PID_FILE = path.join(os.homedir(), '.herbie', 'dev.pid');
+if (PORT === '8765') {
+  fs.mkdirSync(path.dirname(PID_FILE), { recursive: true });
+  fs.writeFileSync(PID_FILE, String(process.pid));
+  process.on('exit', () => fs.rmSync(PID_FILE, { force: true }));
 }
 
 let backend = null;

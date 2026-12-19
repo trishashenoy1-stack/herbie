@@ -1,0 +1,55 @@
+#!/bin/bash
+# One-time setup: the herbie-up / herbie-down aliases in ~/.zshrc and ~/Applications/Herbie.app.
+# Safe to re-run (it replaces its own block and rebuilds the app).
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+chmod +x "$ROOT/scripts/herbie-up" "$ROOT/scripts/herbie-down"
+
+# --- aliases ---------------------------------------------------------------------------
+ZSHRC="$HOME/.zshrc"
+touch "$ZSHRC"
+BEGIN="# >>> herbie >>>"
+END="# <<< herbie <<<"
+if grep -qF "$BEGIN" "$ZSHRC"; then
+  # drop the old block
+  awk -v b="$BEGIN" -v e="$END" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$ZSHRC" > "$ZSHRC.tmp" \
+    && mv "$ZSHRC.tmp" "$ZSHRC"
+fi
+{
+  echo "$BEGIN"
+  echo "alias herbie-up='\"$ROOT/scripts/herbie-up\"'"
+  echo "alias herbie-down='\"$ROOT/scripts/herbie-down\"'"
+  echo "$END"
+} >> "$ZSHRC"
+echo "Aliases added to $ZSHRC (open a new terminal, or: source ~/.zshrc)."
+
+# --- Herbie.app ------------------------------------------------------------------------
+APP="$HOME/Applications/Herbie.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Herbie</string>
+  <key>CFBundleDisplayName</key><string>Herbie</string>
+  <key>CFBundleIdentifier</key><string>local.herbie.launcher</string>
+  <key>CFBundleExecutable</key><string>Herbie</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+PLIST
+cat > "$APP/Contents/MacOS/Herbie" <<LAUNCHER
+#!/bin/bash
+# Starts H.E.R.B.I.E. and exits; he keeps running until you Quit him from his right-click menu.
+if ! out="\$("$ROOT/scripts/herbie-up" --quiet 2>&1)"; then
+  msg="\$(echo "\$out" | tail -n 1 | tr '"' "'")"
+  osascript -e "display notification \"\${msg:-Did not start. See ~/.herbie/logs/herbie.log}\" with title \"H.E.R.B.I.E.\""
+fi
+LAUNCHER
+chmod +x "$APP/Contents/MacOS/Herbie"
+touch "$APP"
+echo "Launcher built: $APP (find it in Spotlight; drag it to the Dock if you like)."

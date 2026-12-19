@@ -1,0 +1,32 @@
+#!/bin/bash
+# Stop H.E.R.B.I.E. cleanly: the app, then the backend, then Ollama if he started it.
+# (Same as right-click on him → Quit.)
+
+DATA="$HOME/.herbie"
+PIDFILE="$DATA/dev.pid"
+
+pid="$(cat "$PIDFILE" 2>/dev/null)"
+if [ -z "$pid" ] || ! ps -p "$pid" -o command= 2>/dev/null | grep -q "scripts/dev.mjs"; then
+  pid="$(pgrep -f "scripts/dev.mjs" | head -n 1)"
+fi
+
+if [ -z "$pid" ]; then
+  echo "H.E.R.B.I.E. isn't running."
+  rm -f "$PIDFILE"
+  # A backend started by hand (herbie serve) isn't ours to stop; say so.
+  other="$(lsof -nP -iTCP:"${HERBIE_PORT:-8765}" -sTCP:LISTEN -t 2>/dev/null | head -n 1)"
+  [ -n "$other" ] && echo "(Something else is listening on 8765, pid $other; started by hand? Stop it with: kill $other)"
+  exit 0
+fi
+
+echo "Stopping H.E.R.B.I.E. (pid $pid)…"
+kill -TERM "$pid" 2>/dev/null
+# The launcher stops the app, then the backend, which stops Ollama if it started it.
+for _ in $(seq 1 40); do
+  kill -0 "$pid" 2>/dev/null || { echo "Stopped."; rm -f "$PIDFILE"; exit 0; }
+  sleep 0.5
+done
+echo "Didn't stop in 20 s; forcing it." >&2
+kill -KILL "$pid" 2>/dev/null
+pkill -f "herbie serve" 2>/dev/null
+rm -f "$PIDFILE"
