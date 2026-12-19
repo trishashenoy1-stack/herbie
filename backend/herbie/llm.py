@@ -22,6 +22,7 @@ import httpx
 
 DEFAULT_MODEL = "qwen3:8b"  # ~8B, tool calling, ~5 GB: `ollama pull qwen3:8b`
 DEFAULT_URL = "http://127.0.0.1:11434"
+KEEP_ALIVE = "2m"  # unload the model soon after I stop chatting, to free memory
 REQUEST_TIMEOUT = 120.0  # a cold 8B model can take a while to load
 
 
@@ -137,7 +138,7 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
-            "keep_alive": "30m",
+            "keep_alive": KEEP_ALIVE,
             "options": options,
         }
         if tools:

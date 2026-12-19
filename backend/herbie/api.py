@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -25,7 +26,8 @@ from herbie import db
 from herbie.assistant import Assistant
 from herbie.chatlog import ChatLog
 from herbie.events import Hub, Watcher
-from herbie.llm import ChatModel, OllamaClient
+from herbie.llm import ChatModel, OllamaClient, url_from_env
+from herbie.ollama_proc import OllamaProcess
 from herbie.reminders import Notifier, ReminderService
 from herbie.sessions import (
     Clock,
@@ -96,6 +98,14 @@ class DoneRequest(BaseModel):
     done: bool = True
 
 
+async def _start_ollama(ollama: OllamaProcess) -> None:
+    """Never lets an Ollama problem touch the backend: only chat depends on it."""
+    try:
+        await ollama.start_in_background()
+    except Exception:
+        log.exception("couldn't start Ollama")
+
+
 def create_app(
     db_path: str | Path | None = None,
     clock: Clock = utc_now,
@@ -105,8 +115,13 @@ def create_app(
     model: ChatModel | None = None,
     runner: Runner | None = None,
     app_dirs: tuple[Path, ...] | None = None,
+    ollama: OllamaProcess | None = None,
 ) -> FastAPI:
-    """``model``/``runner`` are injectable so tests never need Ollama or touch the Mac."""
+    """``model``/``runner`` are injectable so tests never need Ollama or touch the Mac.
+
+    ``ollama`` (only ``herbie serve`` passes one) starts ``ollama serve`` in the background
+    if it isn't running, and stops it on shutdown if we started it.
+    """
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -154,12 +169,19 @@ def create_app(
                     log.exception("reminder check failed")
 
         task = asyncio.create_task(loop())
+        ollama_task = asyncio.create_task(_start_ollama(ollama)) if ollama else None
         try:
             yield
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+            if ollama_task:
+                ollama_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ollama_task
+            if ollama:
+                await asyncio.to_thread(ollama.stop)  # only if we started it
             service.heartbeat()  # clean shutdown: last_seen is as fresh as possible
             if model is None:
                 await llm.aclose()  # type: ignore[attr-defined]
@@ -383,4 +405,6 @@ def serve(port: int = PORT) -> None:
     herbie_log = logging.getLogger("herbie")
     herbie_log.addHandler(handler)
     herbie_log.setLevel(logging.INFO)
-    uvicorn.run(create_app(), host=HOST, port=port, log_level="info")
+    manage = os.environ.get("HERBIE_MANAGE_OLLAMA", "1") != "0"
+    ollama = OllamaProcess(url_from_env()) if manage else None
+    uvicorn.run(create_app(ollama=ollama), host=HOST, port=port, log_level="info")
