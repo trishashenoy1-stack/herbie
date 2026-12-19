@@ -1,0 +1,416 @@
+// Renderer: draws Herbie, the ring, the bubble and the panel from backend events.
+// All backend access goes through window.herbie (preload) → main process.
+
+import {
+  artState,
+  formatClock,
+  isResting,
+  lines,
+  modeLabel,
+  ringFor,
+  startRequest,
+} from './view.js';
+
+const api = window.herbie;
+const $ = (id) => document.getElementById(id);
+
+const el = {
+  herbie: $('herbie'),
+  art: $('art'),
+  ring: $('ring'),
+  ringProgress: $('ring-progress'),
+  ringLabel: $('ring-label'),
+  ringCaption: $('ring-caption'),
+  bubble: $('bubble'),
+  bubbleText: $('bubble-text'),
+  bubbleActions: $('bubble-actions'),
+  panel: $('panel'),
+  form: $('start-form'),
+  subject: $('subject'),
+  recent: $('recent'),
+  minutes: $('minutes'),
+  focus: $('focus'),
+  brk: $('break'),
+  formError: $('form-error'),
+  startBtn: $('start-btn'),
+  sessionView: $('session-view'),
+  svSubject: $('sv-subject'),
+  svMeta: $('sv-meta'),
+  svClock: $('sv-clock'),
+  svControls: $('sv-controls'),
+  svRecover: $('sv-recover'),
+  pauseBtn: $('pause-btn'),
+};
+
+const RING_CIRCUMFERENCE = 2 * Math.PI * 32;
+
+const state = {
+  skin: null,
+  session: null,
+  recent: [],
+  connected: false,
+  panelOpen: false,
+  mode: 'countdown',
+  bubble: null, // { text, actions: [{label, primary, run}], kind, until }
+  talkUntil: 0,
+  celebrateUntil: 0,
+  busy: false,
+};
+
+let bubbleTimer = null;
+let moodTimer = null;
+
+// ------------------------------------------------------------------ rendering
+
+function render() {
+  renderHerbie();
+  renderRing();
+  renderBubble();
+  renderPanel();
+}
+
+function renderHerbie() {
+  if (!state.skin) return;
+  const now = Date.now();
+  const celebrating = now < state.celebrateUntil;
+  const talking = now < state.talkUntil;
+  const art = state.skin.states[artState({ session: state.session, talking, celebrating })];
+  if (el.art.getAttribute('src') !== art) el.art.setAttribute('src', art);
+  el.herbie.classList.toggle('celebrate', celebrating);
+  el.herbie.classList.toggle('sleepy', !celebrating && isResting(state.session));
+}
+
+function renderRing() {
+  const ring = ringFor(state.session);
+  el.ring.classList.toggle('hidden', !ring);
+  if (!ring) return;
+  el.ring.dataset.tone = ring.tone;
+  el.ringProgress.style.strokeDasharray = String(RING_CIRCUMFERENCE);
+  el.ringProgress.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - ring.progress));
+  el.ringLabel.textContent = ring.label;
+  el.ringCaption.textContent = ring.caption;
+}
+
+let renderedBubble = null;
+
+function renderBubble() {
+  const b = state.bubble;
+  el.bubble.classList.toggle('hidden', !b);
+  // Rebuild only when the bubble changes: ticks re-render every second, and replacing
+  // the buttons under the pointer would swallow clicks.
+  if (!b || b === renderedBubble) return;
+  renderedBubble = b;
+  el.bubbleText.textContent = b.text;
+  el.bubble.style.animation = 'none'; // replay the pop animation for a new line
+  void el.bubble.offsetWidth;
+  el.bubble.style.animation = '';
+  el.bubbleActions.replaceChildren(
+    ...(b.actions ?? []).map((action) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action.label;
+      if (action.primary) button.classList.add('primary');
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        action.run();
+      });
+      return button;
+    }),
+  );
+}
+
+function renderPanel() {
+  el.panel.classList.toggle('hidden', !state.panelOpen);
+  if (!state.panelOpen) return;
+  const s = state.session;
+  el.form.classList.toggle('hidden', Boolean(s));
+  el.sessionView.classList.toggle('hidden', !s);
+
+  if (!s) {
+    for (const button of document.querySelectorAll('.modes button')) {
+      button.setAttribute('aria-checked', String(button.dataset.mode === state.mode));
+    }
+    for (const row of document.querySelectorAll('.minutes')) {
+      row.classList.toggle('hidden', row.dataset.for !== state.mode);
+    }
+    renderRecent();
+    el.startBtn.disabled = state.busy || !state.connected;
+    return;
+  }
+
+  const interrupted = s.status === 'interrupted';
+  el.svSubject.textContent = s.subject;
+  el.svMeta.textContent = interrupted ? 'Interrupted, waiting for you' : modeLabel(s);
+  const ring = ringFor(s);
+  el.svClock.textContent = ring ? ring.label : formatClock(s.focused_seconds);
+  el.svControls.classList.toggle('hidden', interrupted);
+  el.svRecover.classList.toggle('hidden', !interrupted);
+  el.pauseBtn.textContent = s.status === 'paused' ? 'Back to it' : 'Take a break';
+  for (const button of el.sessionView.querySelectorAll('button')) button.disabled = state.busy;
+}
+
+let renderedRecent = null;
+
+function renderRecent() {
+  if (state.recent === renderedRecent) return;
+  renderedRecent = state.recent;
+  const chips = state.recent.map((subject) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.textContent = subject;
+    chip.title = subject;
+    chip.addEventListener('click', () => {
+      el.subject.value = subject;
+      el.subject.focus();
+    });
+    return chip;
+  });
+  el.recent.replaceChildren(...chips);
+}
+
+// ------------------------------------------------------------------ speech
+
+/** Show a line. Timed lines make Herbie "talk"; sticky ones wait for a click/answer. */
+function say(text, { actions = [], kind = 'line', sticky = actions.length > 0, ms } = {}) {
+  clearTimeout(bubbleTimer);
+  const duration = ms ?? state.skin?.timing.talkMs ?? 4000;
+  state.bubble = { text, actions, kind };
+  if (!sticky) {
+    state.talkUntil = Date.now() + Math.min(duration, 2500);
+    bubbleTimer = setTimeout(() => hush(kind), duration);
+    scheduleMoodRefresh(Math.min(duration, 2500));
+  }
+  render();
+}
+
+function hush(kind) {
+  if (kind && state.bubble?.kind !== kind) return;
+  clearTimeout(bubbleTimer);
+  state.bubble = null;
+  state.talkUntil = 0;
+  render();
+}
+
+function celebrate() {
+  const ms = state.skin?.timing.celebrateMs ?? 4500;
+  state.celebrateUntil = Date.now() + ms;
+  scheduleMoodRefresh(ms);
+}
+
+function scheduleMoodRefresh(ms) {
+  clearTimeout(moodTimer);
+  moodTimer = setTimeout(render, ms + 20);
+}
+
+function askRecovery(session) {
+  say(lines.recovery(session), {
+    kind: 'recovery',
+    actions: [
+      { label: 'Resume', primary: true, run: () => act('recover', { action: 'resume' }) },
+      { label: 'Close it', run: () => act('recover', { action: 'close' }) },
+    ],
+  });
+}
+
+// ------------------------------------------------------------------ backend events
+
+function onEvent(event) {
+  switch (event.type) {
+    case 'connection':
+      state.connected = event.connected;
+      if (event.connected) hush('offline');
+      else say(lines.offline(), { kind: 'offline', sticky: true });
+      break;
+
+    case 'hello':
+      state.session = event.session;
+      state.recent = event.recent_subjects ?? [];
+      if (event.session?.status === 'interrupted') askRecovery(event.session);
+      break;
+
+    case 'tick':
+      state.session = event.session;
+      break;
+
+    case 'session_started':
+      state.session = event.session;
+      state.panelOpen = false;
+      say(lines.start(event.session.subject));
+      break;
+
+    case 'status':
+      state.session = event.session;
+      if (event.previous === 'interrupted') {
+        hush('recovery');
+        say(lines.resumed());
+      }
+      break;
+
+    case 'pomodoro_phase':
+      state.session = event.session;
+      say(lines.phase(event.phase, event.cycle));
+      break;
+
+    case 'session_ended':
+      state.session = null;
+      state.panelOpen = false;
+      hush('recovery');
+      celebrate();
+      say(lines.summary(event.session), { kind: 'summary', ms: 9000 });
+      refreshRecent();
+      break;
+
+    default:
+      return;
+  }
+  render();
+}
+
+async function refreshRecent() {
+  const res = await api.api('recent');
+  if (res.ok) {
+    state.recent = res.data.subjects;
+    render();
+  }
+}
+
+/** Call a backend route; updates arrive as events, so only errors are handled here. */
+async function act(route, body) {
+  if (state.busy) return;
+  state.busy = true;
+  render();
+  const res = await api.api(route, body);
+  state.busy = false;
+  if (!res.ok) {
+    if (route === 'start' && state.panelOpen) el.formError.textContent = res.error;
+    else say(res.error, { kind: 'error' });
+  }
+  render();
+}
+
+// ------------------------------------------------------------------ input
+
+el.form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const req = startRequest({
+    subject: el.subject.value,
+    mode: state.mode,
+    minutes: el.minutes.value,
+    focus: el.focus.value,
+    brk: el.brk.value,
+  });
+  el.formError.textContent = req.error ?? '';
+  if (req.body) act('start', req.body);
+});
+
+for (const button of document.querySelectorAll('.modes button')) {
+  button.addEventListener('click', () => {
+    state.mode = button.dataset.mode;
+    render();
+  });
+}
+
+el.pauseBtn.addEventListener('click', () =>
+  act(state.session?.status === 'paused' ? 'resume' : 'pause'),
+);
+$('end-btn').addEventListener('click', () => act('end'));
+for (const button of el.svRecover.querySelectorAll('button')) {
+  button.addEventListener('click', () => act('recover', { action: button.dataset.recover }));
+}
+
+el.bubble.addEventListener('click', () => {
+  if (!state.bubble?.actions?.length && state.bubble?.kind !== 'offline') hush();
+});
+
+function togglePanel(open = !state.panelOpen) {
+  state.panelOpen = open;
+  el.formError.textContent = '';
+  render();
+  if (open && !state.session) {
+    setTimeout(() => el.subject.focus(), 0);
+    refreshRecent();
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.panelOpen) togglePanel(false);
+});
+
+// Click-through: take the mouse only while it's over an interactive element.
+let interactive = false;
+let dragging = false;
+
+function updateInteractive(target) {
+  const over = Boolean(target?.closest?.('[data-interactive]'));
+  if (over !== interactive && !dragging) {
+    interactive = over;
+    api.setInteractive(over);
+  }
+}
+
+document.addEventListener('mousemove', (e) => updateInteractive(e.target));
+document.addEventListener('mouseleave', () => updateInteractive(null));
+
+// Drag by the character; a press without movement is a click.
+const DRAG_THRESHOLD = 4;
+let press = null;
+
+el.herbie.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  press = { x: e.screenX, y: e.screenY };
+  el.herbie.setPointerCapture(e.pointerId);
+});
+
+el.herbie.addEventListener('pointermove', (e) => {
+  if (!press) return;
+  if (!dragging && Math.hypot(e.screenX - press.x, e.screenY - press.y) > DRAG_THRESHOLD) {
+    dragging = true;
+    api.dragStart(press.x, press.y);
+  }
+  if (dragging) api.dragMove(e.screenX, e.screenY);
+});
+
+function endPress(e, cancelled = false) {
+  if (!press) return;
+  const wasDrag = dragging;
+  press = null;
+  dragging = false;
+  if (wasDrag) {
+    api.dragEnd();
+    updateInteractive(document.elementFromPoint(e.clientX, e.clientY));
+  } else if (!cancelled) {
+    togglePanel();
+  }
+}
+
+el.herbie.addEventListener('pointerup', (e) => endPress(e));
+el.herbie.addEventListener('pointercancel', (e) => endPress(e, true));
+el.herbie.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  api.contextMenu();
+});
+
+// ------------------------------------------------------------------ start
+
+async function init() {
+  const skin = await api.skin();
+  state.skin = skin;
+  const root = document.documentElement.style;
+  root.setProperty('--herbie-w', `${skin.width}px`);
+  root.setProperty('--herbie-h', `${skin.height}px`);
+  root.setProperty('--bob', `${skin.timing.bobSeconds}s`);
+  // Preload every state so swaps don't flicker.
+  for (const url of new Set(Object.values(skin.states))) new Image().src = url;
+
+  api.onEvent(onEvent);
+  api.ready();
+  render();
+}
+
+init().catch((err) => {
+  console.error(err);
+  say(`My skin didn't load: ${err.message}`, { kind: 'error', sticky: true });
+});
+
+// Dev hooks for HERBIE_CAPTURE screenshots.
+window.__herbie = { state, render, togglePanel, say };

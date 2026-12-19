@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  artState,
+  formatClock,
+  formatFocused,
+  isResting,
+  lines,
+  modeLabel,
+  ringFor,
+  startRequest,
+} from '../renderer/view.js';
+
+const base = {
+  subject: 'ODE problem set',
+  status: 'running',
+  ended_at: null,
+  focused_seconds: 0,
+  remaining_seconds: null,
+  target_minutes: null,
+  pomodoro: null,
+};
+const countdown = (o = {}) => ({ ...base, mode: 'countdown', target_minutes: 50, ...o });
+const stopwatch = (o = {}) => ({ ...base, mode: 'stopwatch', ...o });
+const pomodoro = (p = {}, o = {}) => ({
+  ...base,
+  mode: 'pomodoro',
+  pomodoro: {
+    focus_minutes: 25,
+    break_minutes: 5,
+    phase: 'focus',
+    cycle: 1,
+    phase_remaining_seconds: 1500,
+    ...p,
+  },
+  ...o,
+});
+
+test('formatClock', () => {
+  assert.equal(formatClock(0), '0:00');
+  assert.equal(formatClock(65.9), '1:05');
+  assert.equal(formatClock(3000), '50:00');
+  assert.equal(formatClock(3725), '1:02:05');
+  assert.equal(formatClock(-3), '0:00');
+});
+
+test('formatFocused', () => {
+  assert.equal(formatFocused(42), '42 sec');
+  assert.equal(formatFocused(50 * 60), '50 min');
+  assert.equal(formatFocused(80 * 60 + 20), '1 h 20 min');
+  assert.equal(formatFocused(2 * 3600), '2 h');
+});
+
+test('ring: countdown shows time left and fills with focus', () => {
+  const ring = ringFor(countdown({ focused_seconds: 1500, remaining_seconds: 1500 }));
+  assert.deepEqual(ring, { progress: 0.5, label: '25:00', caption: 'left', tone: 'focus' });
+});
+
+test('ring: pomodoro follows the current phase', () => {
+  const focus = ringFor(pomodoro({ phase_remaining_seconds: 300, cycle: 2 }));
+  assert.equal(focus.caption, 'focus #2');
+  assert.equal(focus.progress, 0.8);
+  assert.equal(focus.label, '5:00');
+  const brk = ringFor(pomodoro({ phase: 'break', phase_remaining_seconds: 60 }));
+  assert.equal(brk.tone, 'break');
+  assert.equal(brk.caption, 'break');
+  assert.equal(brk.progress, 0.8);
+});
+
+test('ring: stopwatch shows focused time, filling once an hour', () => {
+  const ring = ringFor(stopwatch({ focused_seconds: 3600 + 900 }));
+  assert.equal(ring.label, '1:15:00');
+  assert.equal(ring.progress, 0.25);
+});
+
+test('ring: paused and interrupted sessions say paused', () => {
+  for (const status of ['paused', 'interrupted']) {
+    const ring = ringFor(countdown({ status, focused_seconds: 60, remaining_seconds: 2940 }));
+    assert.equal(ring.caption, 'paused');
+    assert.equal(ring.tone, 'paused');
+  }
+});
+
+test('ring: none without an open session', () => {
+  assert.equal(ringFor(null), null);
+  assert.equal(ringFor(stopwatch({ ended_at: '2026-12-19T10:00:00+00:00' })), null);
+});
+
+test('progress is clamped', () => {
+  assert.equal(ringFor(countdown({ focused_seconds: 9999, remaining_seconds: 0 })).progress, 1);
+});
+
+test('resting = paused, interrupted or pomodoro break', () => {
+  assert.equal(isResting(stopwatch()), false);
+  assert.equal(isResting(stopwatch({ status: 'paused' })), true);
+  assert.equal(isResting(stopwatch({ status: 'interrupted' })), true);
+  assert.equal(isResting(pomodoro({ phase: 'break' })), true);
+  assert.equal(isResting(null), false);
+});
+
+test('art state precedence', () => {
+  assert.equal(artState({ session: null }), 'idle');
+  assert.equal(artState({ session: stopwatch() }), 'focusing');
+  assert.equal(artState({ session: pomodoro({ phase: 'break' }) }), 'break');
+  assert.equal(artState({ session: stopwatch({ status: 'paused' }) }), 'break');
+  assert.equal(artState({ session: stopwatch(), talking: true }), 'talking');
+  assert.equal(artState({ session: stopwatch(), talking: true, celebrating: true }), 'celebrating');
+});
+
+test('mode labels', () => {
+  assert.equal(modeLabel(countdown()), 'Countdown · 50 min');
+  assert.equal(modeLabel(pomodoro({ cycle: 3 })), 'Pomodoro 25/5 · cycle 3');
+  assert.equal(modeLabel(stopwatch()), 'Stopwatch');
+});
+
+test('summary lines name minutes and subject, never guilt', () => {
+  const s = { subject: 'ODE problem set', focused_seconds: 50 * 60 };
+  assert.equal(
+    lines.summary({ ...s, status: 'completed' }),
+    'Session complete! 50 min on ODE problem set.',
+  );
+  assert.equal(
+    lines.summary({ ...s, status: 'ended', focused_seconds: 7 * 60 }),
+    'Nice work! 7 min on ODE problem set.',
+  );
+  assert.match(
+    lines.summary({ ...s, status: 'closed_after_crash' }),
+    /50 min on ODE problem set saved/,
+  );
+});
+
+test('every line stays short', () => {
+  const rngs = [() => 0, () => 0.99];
+  const all = rngs.flatMap((rng) => [
+    lines.start('ODE problem set', rng),
+    lines.phase('break', 1, rng),
+    lines.phase('focus', 2, rng),
+  ]);
+  all.push(
+    lines.offline(),
+    lines.resumed(),
+    lines.recovery({ subject: 'ODE', focused_seconds: 600 }),
+  );
+  for (const line of all) assert.ok(line.length <= 90, `too long: ${line}`);
+  assert.equal(
+    lines.phase('focus', 3, () => 0),
+    'Back to it. Round 3!',
+  );
+});
+
+test('startRequest builds bodies per mode', () => {
+  assert.deepEqual(startRequest({ subject: '  ODE ', mode: 'countdown', minutes: '50' }), {
+    body: { subject: 'ODE', mode: 'countdown', minutes: 50 },
+  });
+  assert.deepEqual(startRequest({ subject: 'R', mode: 'pomodoro', focus: '50', brk: '10' }), {
+    body: { subject: 'R', mode: 'pomodoro', focus_minutes: 50, break_minutes: 10 },
+  });
+  assert.deepEqual(startRequest({ subject: 'R', mode: 'stopwatch', minutes: '' }), {
+    body: { subject: 'R', mode: 'stopwatch' },
+  });
+});
+
+test('startRequest rejects bad input with a friendly message', () => {
+  assert.match(startRequest({ subject: ' ', mode: 'stopwatch' }).error, /working on/);
+  assert.match(startRequest({ subject: 'R', mode: 'countdown', minutes: '0' }).error, /1 to 1440/);
+  assert.match(
+    startRequest({ subject: 'R', mode: 'countdown', minutes: '2.5' }).error,
+    /whole number/,
+  );
+  assert.match(
+    startRequest({ subject: 'R', mode: 'pomodoro', focus: '25', brk: '' }).error,
+    /Break/,
+  );
+});

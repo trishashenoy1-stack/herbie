@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' file:; connect-src 'none'"
+    />
+    <title>Herbie</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main id="root">
+      <div id="bubble" class="bubble hidden" data-interactive role="status" aria-live="polite">
+        <p id="bubble-text"></p>
+        <div id="bubble-actions" class="actions"></div>
+      </div>
+
+      <section id="panel" class="panel hidden" data-interactive aria-label="Focus session">
+        <form id="start-form" autocomplete="off">
+          <label for="subject" class="title">What are we working on?</label>
+          <input id="subject" maxlength="200" placeholder="ODE problem set" />
+          <div id="recent" class="chips" aria-label="Recent subjects"></div>
+
+          <div class="modes" role="radiogroup" aria-label="Mode">
+            <button type="button" role="radio" data-mode="countdown">Countdown</button>
+            <button type="button" role="radio" data-mode="pomodoro">Pomodoro</button>
+            <button type="button" role="radio" data-mode="stopwatch">Stopwatch</button>
+          </div>
+
+          <div class="minutes" data-for="countdown">
+            <input id="minutes" type="number" min="1" max="1440" value="50" aria-label="Minutes" />
+            <span>minutes</span>
+          </div>
+          <div class="minutes" data-for="pomodoro">
+            <input
+              id="focus"
+              type="number"
+              min="1"
+              max="1440"
+              value="25"
+              aria-label="Focus minutes"
+            />
+            <span>focus /</span>
+            <input
+              id="break"
+              type="number"
+              min="1"
+              max="1440"
+              value="5"
+              aria-label="Break minutes"
+            />
+            <span>break</span>
+          </div>
+          <p class="minutes hint" data-for="stopwatch">Open-ended. End it whenever you like.</p>
+
+          <p id="form-error" class="error" role="alert"></p>
+          <button type="submit" class="primary" id="start-btn">Start</button>
+        </form>
+
+        <div id="session-view" class="hidden">
+          <p id="sv-subject" class="title"></p>
+          <p id="sv-meta" class="meta"></p>
+          <p id="sv-clock" class="clock"></p>
+          <div id="sv-controls" class="actions">
+            <button type="button" id="pause-btn">Take a break</button>
+            <button type="button" id="end-btn" class="danger">End</button>
+          </div>
+          <div id="sv-recover" class="actions hidden">
+            <button type="button" class="primary" data-recover="resume">Resume</button>
+            <button type="button" data-recover="close">Close it</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="stage">
+        <div id="ring" class="ring hidden" aria-hidden="true">
+          <svg viewBox="0 0 80 80">
+            <circle class="ring-bg" cx="40" cy="40" r="38" />
+            <circle class="ring-track" cx="40" cy="40" r="32" />
+            <circle id="ring-progress" class="ring-progress" cx="40" cy="40" r="32" />
+          </svg>
+          <div class="ring-text">
+            <span id="ring-label"></span>
+            <small id="ring-caption"></small>
+          </div>
+        </div>
+
+        <div
+          id="herbie"
+          class="herbie"
+          data-interactive
+          title="Click: panel · Drag: move · Right-click: menu"
+        >
+          <img id="art" alt="Herbie" draggable="false" />
+          <div class="zzz" aria-hidden="true"><span>z</span><span>z</span><span>z</span></div>
+          <div class="confetti" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="renderer.js"></script>
+  </body>
+</html>

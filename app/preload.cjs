@@ -1,0 +1,16 @@
+// The renderer's only bridge to the main process. Keep this surface small.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('herbie', {
+  skin: () => ipcRenderer.invoke('skin'),
+  api: (name, body) => ipcRenderer.invoke('api', name, body),
+  ready: () => ipcRenderer.send('ready'),
+  onEvent: (callback) => {
+    ipcRenderer.on('backend-event', (_e, event) => callback(event));
+  },
+  setInteractive: (on) => ipcRenderer.send('interactive', Boolean(on)),
+  dragStart: (x, y) => ipcRenderer.send('drag-start', { x, y }),
+  dragMove: (x, y) => ipcRenderer.send('drag-move', { x, y }),
+  dragEnd: () => ipcRenderer.send('drag-end'),
+  contextMenu: () => ipcRenderer.send('context-menu'),
+});

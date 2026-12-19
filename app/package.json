@@ -1,0 +1,16 @@
+{
+  "name": "herbie-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Herbie desktop companion (Electron frontend)",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node scripts/dev.mjs",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

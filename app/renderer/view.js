@@ -1,0 +1,157 @@
+// Pure display logic: no DOM, no Electron. Shared by the renderer and the unit tests.
+
+export function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/** Focused time in words: "45 sec", "50 min", "1 h 20 min". */
+export function formatFocused(totalSeconds) {
+  const s = Math.max(0, Math.round(totalSeconds));
+  if (s < 60) return `${s} sec`;
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/** Paused, interrupted, or on a Pomodoro break: Herbie gets sleepy. */
+export function isResting(session) {
+  if (!session || session.ended_at) return false;
+  if (session.status === 'paused' || session.status === 'interrupted') return true;
+  return session.mode === 'pomodoro' && session.pomodoro?.phase === 'break';
+}
+
+/** Which skin image to show. Celebrating beats talking beats session state. */
+export function artState({ session, talking = false, celebrating = false }) {
+  if (celebrating) return 'celebrating';
+  if (talking) return 'talking';
+  if (session && !session.ended_at) return isResting(session) ? 'break' : 'focusing';
+  return 'idle';
+}
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+/**
+ * What the progress ring shows for a session.
+ * progress: 0..1 filled. label: the big number. caption: the small word under it.
+ * tone: focus | break | paused (for colour).
+ */
+export function ringFor(session) {
+  if (!session || session.ended_at) return null;
+  const paused = session.status === 'paused' || session.status === 'interrupted';
+  let ring;
+  if (session.mode === 'countdown') {
+    const target = session.target_minutes * 60;
+    ring = {
+      progress: clamp01(session.focused_seconds / target),
+      label: formatClock(session.remaining_seconds),
+      caption: 'left',
+      tone: 'focus',
+    };
+  } else if (session.mode === 'pomodoro') {
+    const p = session.pomodoro;
+    const length = (p.phase === 'focus' ? p.focus_minutes : p.break_minutes) * 60;
+    ring = {
+      progress: clamp01(1 - p.phase_remaining_seconds / length),
+      label: formatClock(p.phase_remaining_seconds),
+      caption: p.phase === 'focus' ? `focus #${p.cycle}` : 'break',
+      tone: p.phase === 'focus' ? 'focus' : 'break',
+    };
+  } else {
+    ring = {
+      progress: (session.focused_seconds % 3600) / 3600,
+      label: formatClock(session.focused_seconds),
+      caption: 'focused',
+      tone: 'focus',
+    };
+  }
+  return paused ? { ...ring, caption: 'paused', tone: 'paused' } : ring;
+}
+
+export function modeLabel(session) {
+  if (session.mode === 'countdown') return `Countdown · ${session.target_minutes} min`;
+  if (session.mode === 'pomodoro') {
+    const p = session.pomodoro;
+    return `Pomodoro ${p.focus_minutes}/${p.break_minutes} · cycle ${p.cycle}`;
+  }
+  return 'Stopwatch';
+}
+
+// ---------------------------------------------------------------- Herbie's lines
+// Eager, upbeat lab-assistant robot. Short. Light humor. Never guilt-trippy.
+
+const pick = (options, rng = Math.random) => options[Math.floor(rng() * options.length)];
+
+export const lines = {
+  start: (subject, rng) =>
+    pick(
+      [
+        `Focus mode: on. ${subject}, here we go!`,
+        `Timer's running. I'll keep quiet.`,
+        `${subject}? Love it. Let's do this.`,
+      ],
+      rng,
+    ),
+
+  phase: (phase, cycle, rng) =>
+    phase === 'break'
+      ? pick(['Break time! Stretch those circuits.', 'Nice block! Go grab some water.'], rng)
+      : pick([`Back to it. Round ${cycle}!`, `Round ${cycle}. Brain: engaged.`], rng),
+
+  summary(session) {
+    const time = formatFocused(session.focused_seconds);
+    const subject = session.subject;
+    if (session.status === 'completed') return `Session complete! ${time} on ${subject}.`;
+    if (session.status === 'closed_after_crash')
+      return `All tidied up. ${time} on ${subject} saved.`;
+    return `Nice work! ${time} on ${subject}.`;
+  },
+
+  recovery: (session) =>
+    `Whoops, I got shut down mid-session. Keep going on ${session.subject}? ` +
+    `(${formatFocused(session.focused_seconds)} so far.)`,
+
+  resumed: () => 'Back online. Picking up where we left off!',
+
+  offline: () => "Can't reach my brain. Is the backend running?",
+};
+
+// ---------------------------------------------------------------- start form
+
+export const FORM_LIMITS = Object.freeze({ min: 1, max: 1440 });
+
+/** Turn the start form's values into a /session/start body, or { error }. */
+export function startRequest({ subject, mode, minutes, focus, brk }) {
+  const name = String(subject ?? '').trim();
+  if (!name) return { error: 'What are we working on?' };
+  const num = (value, what) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < FORM_LIMITS.min || n > FORM_LIMITS.max) {
+      throw new RangeError(`${what} must be a whole number from 1 to 1440.`);
+    }
+    return n;
+  };
+  try {
+    if (mode === 'countdown')
+      return { body: { subject: name, mode, minutes: num(minutes, 'Minutes') } };
+    if (mode === 'pomodoro') {
+      return {
+        body: {
+          subject: name,
+          mode,
+          focus_minutes: num(focus, 'Focus minutes'),
+          break_minutes: num(brk, 'Break minutes'),
+        },
+      };
+    }
+    if (mode === 'stopwatch') return { body: { subject: name, mode } };
+    return { error: 'Pick a mode.' };
+  } catch (e) {
+    return { error: e.message };
+  }
+}

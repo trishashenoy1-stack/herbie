@@ -1,0 +1,17 @@
+{
+  "name": "Round Robot (placeholder)",
+  "width": 150,
+  "height": 150,
+  "states": {
+    "idle": "idle.svg",
+    "focusing": "focusing.svg",
+    "talking": "talking.svg",
+    "break": "break.svg",
+    "celebrating": "celebrating.svg"
+  },
+  "timing": {
+    "bobSeconds": 3.2,
+    "talkMs": 4000,
+    "celebrateMs": 4500
+  }
+}
