@@ -60,6 +60,13 @@ Herbie is a virtual desktop companion with two jobs:
   well on an M-series Mac; `ollama pull qwen3:8b`). One model serves both small talk and
   the tool agent. If Ollama isn't running or the model isn't pulled, Herbie says so in
   his bubble (with the fix) instead of failing.
+- **Ollama on demand** (`backend/herbie/ollama_proc.py`): when `herbie serve` starts it checks
+  Ollama in the background; if it isn't up it runs `ollama serve` (log `~/.herbie/logs/ollama.log`,
+  pid `~/.herbie/ollama.pid`) and stops it on shutdown, **only if Herbie started it**. One that
+  was already running is never touched. A leftover from a hard-killed backend is adopted via the
+  pid file. Remote `HERBIE_OLLAMA_URL`s are never managed; `HERBIE_MANAGE_OLLAMA=0` turns it off.
+  Failures are logged only: nothing but chat depends on Ollama. Every request sends
+  `keep_alive: 2m` (`KEEP_ALIVE` in `llm.py`) so the model unloads soon after chatting stops.
 - Opened by clicking Herbie or the global hotkey Cmd+Shift+H: a small chat box beside
   him. Replies show in his speech bubble; long ones expand into the panel's Chat tab.
   The full panel (Focus / Stats / Tasks / Chat) is one click away from the chat box.
@@ -189,6 +196,13 @@ Herbie is a virtual desktop companion with two jobs:
   - Skin states: idle, focusing, talking, break, celebrating (svg/png/webp/gif); missing
     states fall back to idle. Pick a skin with `HERBIE_SKIN=<name>`; the default is `classic` (silver
     egg-bodied robot, camera-lens eyes, blue "4" badge); `robot` is the original round placeholder.
+  - Start/stop helpers in `scripts/`: `herbie-up` (backgrounds `npm run dev`, logs to
+    `~/.herbie/logs/herbie.log`), `herbie-down` (SIGTERM to the launcher, which stops the app,
+    the backend, then Ollama if ours), `install` (adds the aliases to `~/.zshrc` between
+    `# >>> herbie >>>` markers and builds `~/Applications/Herbie.app`, a tiny launcher that runs
+    `herbie-up` with a full PATH and exits; right-click → Quit stops everything).
+    `app/scripts/dev.mjs` writes `~/.herbie/dev.pid` (default port only) for `herbie-down`.
+    No launch-at-login by design (see README for the manual steps).
   - Run both: `npm run dev` from the root (reuses a backend already on 8765 if it is
     current, and refuses with the PID to `kill` if it is out of date; `HERBIE_PORT` for
     another port). Tests: `npm test` from the root runs JS + Python.
