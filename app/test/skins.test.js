@@ -20,13 +20,15 @@ function tempSkin(files) {
   return dir;
 }
 
-test('the shipped robot skin has every state', () => {
-  const skin = loadSkin(skinDir(SKINS, 'robot'));
-  assert.equal(skin.width, 150);
-  for (const state of STATES) {
-    assert.match(skin.states[state], new RegExp(`^file://.*/robot/${state}\\.svg$`));
-  }
-});
+for (const name of ['robot', 'classic']) {
+  test(`the shipped ${name} skin has every state`, () => {
+    const skin = loadSkin(skinDir(SKINS, name));
+    assert.equal(skin.width, 150);
+    for (const state of STATES) {
+      assert.match(skin.states[state], new RegExp(`^file://.*/${name}/${state}\\.svg$`));
+    }
+  });
+}
 
 test('states are discovered by file name, missing ones fall back to idle', () => {
   const dir = tempSkin({ 'skin.json': { width: 120 }, 'idle.png': 'x', 'break.gif': 'x' });

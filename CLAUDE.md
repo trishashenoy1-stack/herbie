@@ -187,7 +187,8 @@ Herbie is a virtual desktop companion with two jobs:
   - `renderer/view.js` holds pure display logic (ring, art state, Herbie's lines) and is
     unit-tested; `renderer/renderer.js` is the DOM glue.
   - Skin states: idle, focusing, talking, break, celebrating (svg/png/webp/gif); missing
-    states fall back to idle. Pick a skin with `HERBIE_SKIN=<name>`.
+    states fall back to idle. Pick a skin with `HERBIE_SKIN=<name>`; the default is `classic` (silver
+    egg-bodied robot, camera-lens eyes, blue "4" badge); `robot` is the original round placeholder.
   - Run both: `npm run dev` from the root (reuses a backend already on 8765 if it is
     current, and refuses with the PID to `kill` if it is out of date; `HERBIE_PORT` for
     another port). Tests: `npm test` from the root runs JS + Python.

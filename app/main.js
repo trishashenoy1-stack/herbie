@@ -30,7 +30,7 @@ import { Roamer } from './src/roamer.js';
 import { loadSkin, skinDir } from './src/skins.js';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
-const SKIN_NAME = process.env.HERBIE_SKIN ?? 'robot';
+const SKIN_NAME = process.env.HERBIE_SKIN ?? 'classic';
 const WIN_WIDTH = 380;
 const WIN_HEIGHT = 720; // tall enough for the Stats tab; the empty part is click-through
 const MARGIN = 16;
