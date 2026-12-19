@@ -424,13 +424,29 @@ class SessionService:
 
     # -- public API ----------------------------------------------------------
 
-    def current(self) -> Session | None:
+    def current(self, touch: bool = True) -> Session | None:
+        """The open session, if any. ``touch=False`` skips the heartbeat write (for ticks)."""
         with self._lock, self.conn:
             now = self._now()
             session, _ = self._settle(now)
-            if session:
+            if session and touch:
                 self._touch(session, now)
             return session
+
+    def get(self, session_id: int) -> Session | None:
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            return self._load(row) if row else None
+
+    def recent_subjects(self, limit: int = 5) -> list[str]:
+        """Distinct subjects, most recently started first (for quick picks)."""
+        with self._lock:
+            rows = self.conn.execute(
+                """SELECT subject FROM sessions GROUP BY subject
+                   ORDER BY MAX(started_at) DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            return [r["subject"] for r in rows]
 
     def last(self) -> Session | None:
         """The most recently ended session (for the end-of-session summary)."""
