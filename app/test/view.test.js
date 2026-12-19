@@ -217,3 +217,59 @@ test('Herbie says what is wrong with the backend, briefly', () => {
   assert.match(lines.offline(undefined), /Can't reach/);
   for (const p of ['outdated', 'stream', 'unreachable']) assert.ok(lines.offline(p).length <= 90);
 });
+
+import { roamAllowed, roamVisuals } from '../renderer/view.js';
+
+const quiet = {
+  session: null,
+  panelOpen: false,
+  chatOpen: false,
+  bubble: null,
+  thinking: false,
+  celebrating: false,
+};
+
+test('he may roam only when nothing at all is going on', () => {
+  assert.equal(roamAllowed(quiet), true);
+});
+
+test('he never roams during a focus session, whatever else is true', () => {
+  for (const status of ['running', 'paused', 'interrupted']) {
+    assert.equal(roamAllowed({ ...quiet, session: { status } }), false);
+  }
+});
+
+test('an open chat box, an open panel, a bubble, the model working or a celebration all stop roaming', () => {
+  for (const busy of [
+    { chatOpen: true },
+    { panelOpen: true },
+    { bubble: { text: 'hi' } },
+    { thinking: true },
+    { celebrating: true },
+  ]) {
+    assert.equal(roamAllowed({ ...quiet, ...busy }), false, JSON.stringify(busy));
+  }
+});
+
+test('flight visuals: lean into the direction, trail behind, nothing when still', () => {
+  const right = roamVisuals({ moving: true, vx: 600, vy: 0 });
+  assert.ok(right.tilt > 0 && right.trail > 0);
+  assert.ok(Math.abs(right.trailAngle - 180) < 1e-9); // trailing off to the left
+  const left = roamVisuals({ moving: true, vx: -600, vy: 0 });
+  assert.ok(left.tilt < 0);
+  const up = roamVisuals({ moving: true, vx: 0, vy: -600 });
+  assert.ok(Math.abs(up.trailAngle - 90) < 1e-9); // trailing downward (screen y grows down)
+  assert.deepEqual(roamVisuals({ moving: false, vx: 0, vy: 0 }), {
+    tilt: 0,
+    trail: 0,
+    trailAngle: 0,
+  });
+});
+
+test('with Reduce motion on there is no tilt and no trail', () => {
+  assert.deepEqual(roamVisuals({ moving: true, vx: 900, vy: 100 }, { calm: true }), {
+    tilt: 0,
+    trail: 0,
+    trailAngle: 0,
+  });
+});

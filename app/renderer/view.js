@@ -1,5 +1,7 @@
 // Pure display logic: no DOM, no Electron. Shared by the renderer and the unit tests.
 
+import { tiltDegrees, trailLength } from '../src/roam.js';
+
 export function formatClock(totalSeconds) {
   const s = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(s / 3600);
@@ -183,4 +185,26 @@ export function startRequest({ subject, mode, minutes, focus, brk }) {
   } catch (e) {
     return { error: e.message };
   }
+}
+
+// ---------------------------------------------------------------- roaming
+
+/**
+ * May he wander right now? Only when nothing is going on: no session (he stays calm and at
+ * home), no chat box or panel open, nothing he is saying, no model work in progress.
+ */
+export function roamAllowed({ session, panelOpen, chatOpen, bubble, thinking, celebrating }) {
+  return !(session || panelOpen || chatOpen || bubble || thinking || celebrating);
+}
+
+/** What the renderer draws for a roam message: lean into the flight, trail behind him. */
+export function roamVisuals(msg, { calm = false } = {}) {
+  if (calm || !msg?.moving) return { tilt: 0, trail: 0, trailAngle: 0 };
+  const speed = Math.hypot(msg.vx, msg.vy);
+  return {
+    tilt: tiltDegrees(msg.vx),
+    trail: trailLength(speed),
+    // The trail points the way he came from.
+    trailAngle: (Math.atan2(msg.vy, msg.vx) * 180) / Math.PI + 180,
+  };
 }

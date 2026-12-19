@@ -9,6 +9,8 @@ import {
   modeLabel,
   startBlockedReason,
   ringFor,
+  roamAllowed,
+  roamVisuals,
   startRequest,
 } from './view.js';
 import { createStats } from './stats.js';
@@ -24,6 +26,7 @@ const el = {
   herbie: $('herbie'),
   art: $('art'),
   ring: $('ring'),
+  trail: $('trail'),
   ringProgress: $('ring-progress'),
   ringLabel: $('ring-label'),
   ringCaption: $('ring-caption'),
@@ -88,6 +91,7 @@ const chat = createChat({
   openTab,
   focusWindow: () => api.focus(),
   openPanel: () => togglePanel(true),
+  onToggle: () => syncRoam(),
 });
 
 // Reminders and due tasks wait here until dismissed, one at a time.
@@ -104,6 +108,62 @@ function render() {
   renderRing();
   renderBubble();
   renderPanel();
+  syncRoam();
+}
+
+// ------------------------------------------------------------------ roaming
+
+const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let sentAllowed = null;
+
+/** Tell the main process whether it is quiet enough for him to wander. */
+function syncRoam() {
+  const allowed = roamAllowed({
+    session: state.session,
+    panelOpen: state.panelOpen,
+    chatOpen: chat.isOpen(),
+    bubble: state.bubble,
+    thinking: state.thinking,
+    celebrating: Date.now() < state.celebrateUntil,
+  });
+  if (allowed === sentAllowed) return;
+  sentAllowed = allowed;
+  api.roamAllowed(allowed);
+}
+
+/** Lean and trail while he flies; main sends a message per frame, nothing when idle. */
+api.onRoam((msg) => {
+  const { tilt, trail, trailAngle } = roamVisuals(msg, { calm: calmMotion.matches });
+  el.art.style.rotate = tilt ? `${tilt.toFixed(1)}deg` : '';
+  el.trail.classList.toggle('hidden', trail === 0);
+  if (trail > 0) {
+    el.trail.style.width = `${trail + el.herbie.offsetWidth / 2}px`;
+    el.trail.style.transform = `rotate(${trailAngle.toFixed(1)}deg)`;
+    el.trail.style.opacity = String(Math.min(1, 0.35 + trail / 140));
+  }
+  // The window moved under a still mouse, so the page saw no mouse events: main tells us
+  // whether the cursor is over him, to keep our idea of click-through in step.
+  interactive = Boolean(msg.over);
+});
+
+const roamEl = {
+  toggle: $('roam-toggle'),
+  speeds: [...document.querySelectorAll('#roam-speed button')],
+};
+
+function showRoamSettings(settings) {
+  roamEl.toggle.checked = settings.enabled;
+  for (const b of roamEl.speeds)
+    b.setAttribute('aria-checked', String(b.dataset.speed === settings.speed));
+}
+
+roamEl.toggle.addEventListener('change', async () => {
+  showRoamSettings(await api.roamSet({ enabled: roamEl.toggle.checked }));
+});
+for (const b of roamEl.speeds) {
+  b.addEventListener('click', async () =>
+    showRoamSettings(await api.roamSet({ speed: b.dataset.speed })),
+  );
 }
 
 function renderHerbie() {
@@ -496,6 +556,7 @@ function onHerbieClick() {
   if (state.panelOpen) togglePanel(false);
   else if (chat.isOpen()) chat.close();
   else chat.open();
+  syncRoam();
 }
 
 document.addEventListener('keydown', (e) => {
@@ -504,7 +565,10 @@ document.addEventListener('keydown', (e) => {
   else if (state.panelOpen) togglePanel(false);
 });
 
-api.onHotkey(() => chat.open());
+api.onHotkey(() => {
+  chat.open();
+  syncRoam();
+});
 api.onHotkeyFailed((key) =>
   say(`I couldn't grab ${key}; another app has it. Click me to chat instead.`, {
     kind: 'error',
@@ -534,6 +598,7 @@ let press = null;
 el.herbie.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   press = { x: e.screenX, y: e.screenY };
+  api.roamStop(); // grabbed him mid-flight: stop right here
   el.herbie.setPointerCapture(e.pointerId);
 });
 
@@ -581,6 +646,15 @@ async function init() {
   api.onEvent(onEvent);
   api.ready();
   render();
+  // How he sits in the window (he's anchored bottom-right), so main can keep him on screen.
+  const box = el.herbie.getBoundingClientRect();
+  api.herbieRect({
+    right: window.innerWidth - box.right,
+    bottom: window.innerHeight - box.bottom,
+    w: box.width,
+    h: box.height,
+  });
+  showRoamSettings(await api.roamGet());
 }
 
 init().catch((err) => {

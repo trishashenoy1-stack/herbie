@@ -1,12 +1,32 @@
 // Electron main process: the floating window, click-through, dragging, backend bridge.
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  screen,
+  systemPreferences,
+} from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BackendClient } from './src/backend.js';
 import { floatTarget } from './src/float.js';
+import {
+  allowedRange,
+  boundsFor,
+  clampPoint,
+  compactHeight,
+  HEADROOM,
+  normalizeSettings,
+  nextDelayMs,
+  originOf,
+  SPEEDS,
+} from './src/roam.js';
+import { Roamer } from './src/roamer.js';
 import { loadSkin, skinDir } from './src/skins.js';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +38,10 @@ const MARGIN = 16;
 let win = null;
 let backend = null;
 let drag = null;
-let home = null; // where Herbie lives while he's floated over for a reminder
+let roamer = null;
+let roamSettings = null;
+// How his box sits in the window (from the renderer; he is anchored bottom-right).
+let insets = { right: MARGIN, bottom: MARGIN, w: 150, h: 150 };
 let hotkeyFailed = false;
 
 // Opens the chat box from anywhere. (Clicking Herbie does the same.)
@@ -56,15 +79,125 @@ function defaultPosition() {
   };
 }
 
-function savePosition() {
-  if (!win) return;
-  const [x, y] = win.getPosition();
+/** Remember where home is (the full-size window's position). */
+function saveHome(origin) {
+  const { x, y } = boundsFor(origin, { width: WIN_WIDTH, height: WIN_HEIGHT }, insets);
   try {
     fs.mkdirSync(path.dirname(positionFile()), { recursive: true });
     fs.writeFileSync(positionFile(), JSON.stringify({ x, y }));
   } catch {
     // not worth failing over
   }
+}
+
+// ---------------------------------------------------------------- roaming
+
+const roamFile = () => path.join(app.getPath('userData'), 'roam.json');
+
+function loadRoamSettings() {
+  let saved = null;
+  try {
+    saved = JSON.parse(fs.readFileSync(roamFile(), 'utf8'));
+  } catch {
+    // first launch: nothing saved yet
+  }
+  // macOS "Reduce motion" only decides the default; a saved choice always wins.
+  const reduceMotion = Boolean(systemPreferences.getAnimationSettings?.().prefersReducedMotion);
+  return normalizeSettings(saved, { reduceMotion });
+}
+
+function saveRoamSettings() {
+  try {
+    fs.mkdirSync(path.dirname(roamFile()), { recursive: true });
+    fs.writeFileSync(roamFile(), JSON.stringify(roamSettings));
+  } catch {
+    // not worth failing over
+  }
+}
+
+const fullSize = () => ({ width: WIN_WIDTH, height: WIN_HEIGHT });
+const homeOrigin = (pos) => originOf({ ...pos, width: WIN_WIDTH, height: WIN_HEIGHT }, insets);
+const areaAt = (p) =>
+  screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
+
+/** What the roamer needs from Electron. His box is the unit; the window follows him. */
+const roamAdapter = {
+  getOrigin: () => originOf(win.getBounds(), insets),
+  setOrigin(p) {
+    const b = win.getBounds();
+    const next = boundsFor(p, b, insets);
+    win.setPosition(next.x, next.y);
+  },
+  // Shrink to a strip around him while roaming (macOS won't let a window go above the
+  // top of the screen, and the full window is mostly empty space above him), grow back at home.
+  setCompact(on) {
+    const origin = originOf(win.getBounds(), insets);
+    const height = on ? compactHeight(insets, insets.bottom) : WIN_HEIGHT;
+    win.setBounds(boundsFor(origin, { width: WIN_WIDTH, height }, insets));
+  },
+  area: () => areaAt(originOf(win.getBounds(), insets)),
+  cursor: () => screen.getCursorScreenPoint(),
+  send: (msg) => send('roam', msg),
+  clickThrough: (over) => win?.setIgnoreMouseEvents(!over, { forward: true }),
+  // At home the full window must fit below the top of the screen.
+  clampHome(p) {
+    const size = { w: insets.w, h: insets.h };
+    const top = WIN_HEIGHT - insets.bottom - insets.h;
+    const range = allowedRange(areaAt(p), size, { margin: 0, headroom: top });
+    return clampPoint(range, p);
+  },
+};
+
+/** ~60 fps while he is flying; no timer at all otherwise. */
+const frames = {
+  timer: null,
+  fn: null,
+  start(fn) {
+    this.fn = fn;
+    this.timer ??= setInterval(() => this.fn?.(), 1000 / 60);
+  },
+  stop() {
+    clearInterval(this.timer);
+    this.timer = null;
+  },
+};
+
+function createRoamer() {
+  roamSettings = loadRoamSettings();
+  const pos = savedPosition() ?? defaultPosition();
+  roamer = new Roamer({
+    adapter: roamAdapter,
+    size: () => ({ w: insets.w, h: insets.h }),
+    schedule: (fn, ms) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+    frames,
+    now: () => performance.now(),
+    home: homeOrigin(pos),
+    settings: roamSettings,
+    onHomeChange: saveHome,
+    // HERBIE_ROAM_FAST=1: a trip every 2-4 s, to watch it without waiting a minute.
+    delay: process.env.HERBIE_ROAM_FAST ? (rng) => 2000 + rng() * 2000 : nextDelayMs,
+  });
+}
+
+/** Dev aid (HERBIE_ROAM_LOG=1): one line per change in position, to check real behaviour. */
+function logRoaming() {
+  let last = '';
+  setInterval(() => {
+    if (!win || win.isDestroyed()) return;
+    const b = win.getBounds();
+    const o = originOf(b, insets);
+    const line = JSON.stringify({ o, h: b.height, compact: roamer.compact, flying: roamer.flying });
+    if (line === last) return;
+    last = line;
+    const a = areaAt(o);
+    console.log(
+      'ROAM',
+      JSON.stringify({ ...JSON.parse(line), area: [a.x, a.y, a.width, a.height] }),
+    );
+  }, 100);
 }
 
 // ---------------------------------------------------------------- window
@@ -118,7 +251,7 @@ function captureAndQuit(file) {
     await new Promise((r) => setTimeout(r, 1500));
     if (process.env.HERBIE_CAPTURE_SCRIPT) {
       await win.webContents.executeJavaScript(process.env.HERBIE_CAPTURE_SCRIPT);
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, Number(process.env.HERBIE_CAPTURE_AFTER_MS ?? 800)));
     }
     const image = await win.webContents.capturePage();
     fs.writeFileSync(file, image.toPNG());
@@ -157,22 +290,16 @@ function registerHotkey() {
   console.log(ok ? `Hotkey ${HOTKEY_LABEL} ready.` : `Couldn't register ${HOTKEY_LABEL}.`);
 }
 
-/** Reminders: Herbie floats to the middle of the screen, then back when dismissed. */
+/** Reminders: he flies home, then to the middle of the screen; back when dismissed. */
 function floatOver() {
-  if (!win || drag) return;
-  if (!home) {
-    const [x, y] = win.getPosition();
-    home = { x, y };
-  }
-  const area = screen.getDisplayMatching(win.getBounds()).workArea;
+  if (!win || drag || !roamer) return;
+  const area = areaAt(roamAdapter.getOrigin());
   const { x, y } = floatTarget(area, { width: WIN_WIDTH, height: WIN_HEIGHT });
-  win.setPosition(x, y, true); // animated on macOS
+  roamer.floatOver(originOf({ x, y, width: WIN_WIDTH, height: WIN_HEIGHT }, insets));
 }
 
 function floatBack() {
-  if (!win || !home) return;
-  win.setPosition(home.x, home.y, true);
-  home = null;
+  roamer?.floatBack();
 }
 
 // ---------------------------------------------------------------- IPC
@@ -195,13 +322,36 @@ function registerIpc() {
   });
 
   ipcMain.on('interactive', (_e, on) => {
-    if (drag) return; // keep receiving events until the drag ends
+    if (drag || roamer?.flying) return; // the drag, or the flight, is deciding click-through
     win?.setIgnoreMouseEvents(!on, { forward: true });
+  });
+
+  // -- roaming
+  ipcMain.on('herbie-rect', (_e, r) => {
+    const sane = [r?.right, r?.bottom, r?.w, r?.h].every(
+      (n) => Number.isFinite(n) && n >= 0 && n < 2000,
+    );
+    if (!sane || !win) return;
+    const atHome = roamer && !roamer.flying && !roamer.compact && roamer.atHome();
+    insets = { right: r.right, bottom: r.bottom, w: r.w, h: r.h };
+    if (process.env.HERBIE_ROAM_LOG) console.log('RECT', JSON.stringify(insets));
+    // The measured layout replaces the startup guess; if he is at home he stays right there.
+    if (atHome) roamer.home = roamAdapter.getOrigin();
+  });
+  ipcMain.on('roam-allowed', (_e, allowed) => roamer?.setAllowed(Boolean(allowed)));
+  ipcMain.on('roam-stop', () => roamer?.stop());
+  ipcMain.handle('roam-get', () => ({ ...roamSettings, speeds: Object.keys(SPEEDS) }));
+  ipcMain.handle('roam-set', (_e, patch) => {
+    const next = normalizeSettings({ ...roamSettings, ...patch });
+    roamSettings = next;
+    saveRoamSettings();
+    roamer?.configure(next);
+    return { ...next, speeds: Object.keys(SPEEDS) };
   });
 
   ipcMain.on('drag-start', (_e, point) => {
     if (!win) return;
-    home = null; // picked him up: wherever he's put down is home now
+    roamer?.dragStarted(); // picked him up: wherever he's put down is home now
     const [wx, wy] = win.getPosition();
     drag = { sx: point.x, sy: point.y, wx, wy };
     win.setIgnoreMouseEvents(false);
@@ -217,7 +367,7 @@ function registerIpc() {
 
   ipcMain.on('drag-end', () => {
     drag = null;
-    savePosition();
+    roamer?.dragEnded();
   });
 
   ipcMain.on('context-menu', () => {
@@ -225,13 +375,11 @@ function registerIpc() {
       {
         label: 'Reset position',
         click: () => {
-          const { x, y } = defaultPosition();
-          win?.setPosition(x, y);
-          savePosition();
+          roamer?.moveHome(homeOrigin(defaultPosition()));
         },
       },
       { type: 'separator' },
-      { label: 'Quit Herbie', role: 'quit' },
+      { label: 'Quit H.E.R.B.I.E.', role: 'quit' },
     ]).popup({ window: win });
   });
 }
@@ -243,10 +391,15 @@ app.whenReady().then(() => {
   backend = new BackendClient();
   registerIpc();
   createWindow();
+  createRoamer();
   registerHotkey();
+  if (process.env.HERBIE_ROAM_LOG) logRoaming(); // dev aid: print where he is, 10x a second
 });
 
 app.on('second-instance', () => win?.showInactive());
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => backend?.stop());
+app.on('before-quit', () => {
+  backend?.stop();
+  frames.stop();
+});
 app.on('will-quit', () => globalShortcut.unregisterAll());

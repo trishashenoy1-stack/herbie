@@ -6,12 +6,12 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' file:; connect-src 'none'"
     />
-    <title>Herbie</title>
+    <title>H.E.R.B.I.E.</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main id="root">
-      <section id="panel" class="panel hidden" data-interactive aria-label="Herbie">
+      <section id="panel" class="panel hidden" data-interactive aria-label="H.E.R.B.I.E.">
         <div class="tabs" role="tablist" aria-label="Panel">
           <button
             type="button"
@@ -178,15 +178,30 @@
         <div id="chat-tab" class="chat hidden" role="tabpanel" aria-labelledby="tab-chat">
           <ul id="chat-log" class="chatlog" aria-label="Today's chat"></ul>
           <form id="chat-form" autocomplete="off">
-            <input id="chat-input2" maxlength="500" aria-label="Message Herbie" />
+            <input id="chat-input2" maxlength="500" aria-label="Message H.E.R.B.I.E." />
             <button type="submit" class="primary">Send</button>
           </form>
           <p id="chat-hint2" class="chat-hint" role="status"></p>
         </div>
+
+        <div class="panel-foot" role="group" aria-label="Roaming">
+          <label
+            class="switch"
+            title="Now and then H.E.R.B.I.E. flies around the screen when nothing is going on. Off by default if macOS Reduce motion is on."
+          >
+            <input type="checkbox" id="roam-toggle" role="switch" />
+            <span>Roaming</span>
+          </label>
+          <div id="roam-speed" class="seg" role="radiogroup" aria-label="Roaming speed">
+            <button type="button" role="radio" data-speed="chill">chill</button>
+            <button type="button" role="radio" data-speed="normal">normal</button>
+            <button type="button" role="radio" data-speed="zoomy">zoomy</button>
+          </div>
+        </div>
       </section>
 
       <form id="chat-box" class="chatbox hidden" data-interactive autocomplete="off">
-        <input id="chat-input" maxlength="500" aria-label="Message Herbie" />
+        <input id="chat-input" maxlength="500" aria-label="Message H.E.R.B.I.E." />
         <button type="submit" class="primary icon" aria-label="Send" title="Send">↑</button>
         <button
           type="button"
@@ -224,7 +239,8 @@
           data-interactive
           title="Click: chat · Drag: move · Right-click: menu · Cmd+Shift+H"
         >
-          <img id="art" alt="Herbie" draggable="false" />
+          <div id="trail" class="trail hidden" aria-hidden="true"></div>
+          <img id="art" alt="H.E.R.B.I.E." draggable="false" />
           <div class="zzz" aria-hidden="true"><span>z</span><span>z</span><span>z</span></div>
           <div class="confetti" aria-hidden="true">
             <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>

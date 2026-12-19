@@ -1139,3 +1139,62 @@ button.link:hover {
   width: auto;
   padding: 0 12px;
 }
+
+/* ------------------------------------------------------------ roaming */
+
+.herbie img {
+  transition:
+    filter 0.6s ease,
+    opacity 0.6s ease,
+    rotate 0.14s ease-out;
+}
+
+/* A soft streak behind him while he flies: from his centre, pointing back along the path. */
+.trail {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 22px;
+  margin-top: -11px;
+  transform-origin: 0 50%;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(to right, rgba(20, 184, 166, 0.55), rgba(20, 184, 166, 0));
+  clip-path: polygon(0 20%, 100% 46%, 100% 54%, 0 80%);
+}
+
+.herbie img {
+  position: relative;
+  z-index: 1;
+}
+
+.panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.switch input {
+  accent-color: var(--accent-ink);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trail {
+    display: none;
+  }
+}
